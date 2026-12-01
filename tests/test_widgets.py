@@ -167,3 +167,4 @@ def test_a_symbol_prefixes_the_cell():
 
     assert cell.render(60) == "z_thread_entry @ lib/os/thread_entry.c:36 (0x10001a49)"
     assert cell.render(30) == "z_thread_entry (0x10001a49)"
+    assert cell.render(20) == "z_thread_entry"
