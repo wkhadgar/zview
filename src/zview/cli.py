@@ -345,6 +345,59 @@ def _probe(args) -> Target:
     )
 
 
+def add_target_arguments(parser: argparse.ArgumentParser) -> None:
+    """
+    Add the arguments naming a target, as ``live`` takes them, plus ``--input``
+    for a recording in place of a probe.
+    """
+    _add_elf(parser)
+    _add_live_target(parser)
+    parser.add_argument(
+        "-i",
+        "--input",
+        default=None,
+        metavar="FILE",
+        help="Recording to replay in place of a probe (.ndjson.gz).",
+    )
+    _add_period(parser)
+    _add_usage_window(parser)
+    parser.add_argument(
+        "--match",
+        default=None,
+        metavar="LINE",
+        help="Read only the rows this line matches, such as '*, heaps:!*' (default: every row, "
+        "or a recording's own line).",
+    )
+
+
+def target_from_args(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> tuple[Target, Selection | None]:
+    """
+    The target ``args`` name, read from the build directory where unset, and
+    the selection ``--match`` gives. Calls ``parser.error()`` on a bad argument.
+    """
+    args.cmd = "replay" if args.input else "live"
+    if args.input and (args.runner or args.runner_target):
+        parser.error("--input is mutually exclusive with --runner/--runner-target.")
+
+    if args.build_dir is not None:
+        try:
+            fill_from_build_dir(args, warn=_warn)
+        except BuildDirError as e:
+            parser.error(str(e))
+    validate_args(parser, args)
+
+    try:
+        selection = None if args.match is None else _selection(args)
+    except ValueError as e:
+        parser.error(str(e))
+
+    if args.input:
+        return Target(args.elf_file, recording=args.input, is_paced=False), selection
+    return _probe(args), selection
+
+
 def _do_live(args) -> int:
     with _probe(args).open(_selection(args)) as core:
         core.usage_window = args.usage_window

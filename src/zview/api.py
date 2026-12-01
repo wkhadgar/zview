@@ -1,0 +1,51 @@
+# Copyright (c) 2026 Paulo Santos (@wkhadgar)
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""
+zview's public surface for frontends outside this package.
+"""
+
+from zview.backend.base import (
+    HeapInfo,
+    MemSlabInfo,
+    MsgqInfo,
+    MutexInfo,
+    MutexState,
+    SemaphoreInfo,
+    ThreadInfo,
+    ThreadRuntime,
+    TimerInfo,
+    WorkqInfo,
+)
+from zview.cli import add_target_arguments, target_from_args
+from zview.core import Core, Status
+from zview.frames import Fatal, Frame, Notice, ReplayEnd
+from zview.kinds import BY_KEY, KINDS
+from zview.selection import Selection
+from zview.target import Target
+
+__all__ = [
+    "BY_KEY",
+    "KINDS",
+    "Core",
+    "Fatal",
+    "Frame",
+    "HeapInfo",
+    "MemSlabInfo",
+    "MsgqInfo",
+    "MutexInfo",
+    "MutexState",
+    "Notice",
+    "ReplayEnd",
+    "SemaphoreInfo",
+    "Selection",
+    "Status",
+    "Target",
+    "ThreadInfo",
+    "ThreadRuntime",
+    "TimerInfo",
+    "WorkqInfo",
+    "add_target_arguments",
+    "target_from_args",
+]
