@@ -61,7 +61,7 @@ class SiteValue(NamedTuple):
     _DEPTHS = (3, 2, 1)
 
     def render(self, width: int) -> str:
-        """The widest form that fits ``width``, down to the address alone."""
+        """The widest form that fits ``width``, down to the address or the symbol alone."""
         prefix = f"{self.symbol} " if self.symbol else ""
         address = f"0x{self.address:08x}" if self.symbol else f"0x{self.address:X}"
 
@@ -74,7 +74,10 @@ class SiteValue(NamedTuple):
                 if len(text) <= width:
                     return text
 
-        return f"{prefix}({address})" if self.symbol else address
+        if not self.symbol:
+            return address
+        named = f"{prefix}({address})"
+        return named if len(named) <= width else self.symbol
 
 
 class TUIProgressBar:
