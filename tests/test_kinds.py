@@ -6,7 +6,7 @@ from zview.backend.base import ThreadInfo, ThreadRuntime
 from zview.frontend.tui.views.kernel_object_list import KernelObjectListView
 from zview.kernel.groups import GROUPS
 from zview.kinds import BY_KEY, KINDS
-from zview.kinds.kind import Kind, Level, State
+from zview.kinds.kind import Kind, Level, State, field_paths
 
 
 def test_every_group_has_a_kind_in_the_order_a_frame_reads_them():
@@ -49,3 +49,18 @@ def test_a_row_in_json_keeps_every_field_beside_its_line_and_glance():
     assert row["line"] == BY_KEY["threads"].dump(info)
     assert row["glance"] == {"fill": 25.0, "text": "running", "level": "busy"}
     assert "glance" not in BY_KEY["threads"].to_json(ThreadInfo(0x1000, 0, 512, "main", None))
+
+
+def test_every_kind_describes_each_field_its_rows_carry():
+    """A field added to a row type without a meaning, or a meaning left for a removed one, fails."""
+    for kind in KINDS:
+        paths = {path for path, _ in field_paths(kind.info)}
+        assert set(kind.fields) == paths, kind.key
+
+
+def test_a_kinds_catalog_types_nested_fields_by_their_dotted_path():
+    catalog = {entry["name"]: entry for entry in BY_KEY["threads"].catalog()}
+
+    assert catalog["runtime.cpu"]["type"] == "float | None"
+    assert catalog["runtime.cpu"]["unit"] == "percent"
+    assert catalog["glance.level"]["type"] == "str"

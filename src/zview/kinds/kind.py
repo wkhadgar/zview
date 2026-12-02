@@ -7,8 +7,9 @@
 import dataclasses
 import enum
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, get_args, get_type_hints
 
 
 class Level(enum.Enum):
@@ -43,6 +44,68 @@ def level(*, is_blocked: bool = False, is_busy: bool = False) -> Level:
     )
 
 
+class Unit(enum.Enum):
+    """What a field's number counts."""
+
+    BYTES = "bytes"
+    PERCENT = "percent"
+    TICKS = "ticks"
+    COUNT = "count"
+    ADDRESS = "address"
+    SECONDS = "seconds"
+
+
+@dataclass(frozen=True)
+class FieldDoc:
+    """A field's meaning, and its unit where it is a number."""
+
+    meaning: str
+    unit: Unit | None = None
+
+
+# The fields every kind's JSON adds to its info's own.
+SUMMARY_FIELDS: dict[str, FieldDoc] = {
+    "line": FieldDoc("The row as one line of zview dump."),
+    "glance.fill": FieldDoc("How full the row's bar is.", Unit.PERCENT),
+    "glance.text": FieldDoc("The caption on the row's bar."),
+    "glance.level": FieldDoc(
+        "quiet, busy (in use or with threads waiting) or blocked (turning callers away)."
+    ),
+}
+
+
+def object_fields(struct: str) -> dict[str, FieldDoc]:
+    """The fields every kernel object's row carries, for a ``struct`` such as ``k_sem``."""
+    return {
+        "name": FieldDoc(f"The {struct}'s symbol, with its index or address when it has several."),
+        "address": FieldDoc(f"Where the {struct} is in target memory.", Unit.ADDRESS),
+        "waiters": FieldDoc(
+            "The threads queued on it, in queue order. Null where the build's wait queue "
+            "layout cannot be walked."
+        ),
+        "decl_site": FieldDoc("The source path and line it is declared at, if the ELF knows."),
+    }
+
+
+def field_paths(info_type: type, prefix: str = "") -> Iterator[tuple[str, object]]:
+    """Each field of ``info_type`` and its type, a nested info's fields dotted under it."""
+    hints = get_type_hints(info_type)
+    for field in dataclasses.fields(info_type):
+        hint = hints[field.name]
+        nested = [arg for arg in (*get_args(hint), hint) if dataclasses.is_dataclass(arg)]
+        if nested:
+            yield from field_paths(nested[0], f"{prefix}{field.name}.")
+        else:
+            yield f"{prefix}{field.name}", hint
+
+
+def type_name(hint: object) -> str:
+    """A field's type as Python writes it, such as ``int | None``."""
+    if get_args(hint):
+        return str(hint).replace("typing.", "")
+    return hint.__name__
+
+
 def waiters_text(waiters: tuple[str, ...] | None) -> str:
     """A wait queue in a dump line: ``unknown`` when it was not walked, ``-`` when empty."""
     if waiters is None:
@@ -66,6 +129,25 @@ class Kind(ABC):
     label: ClassVar[str | None] = None
     title: ClassVar[str | None] = None
     pressure: ClassVar[str] = "contended"
+    # The row type, and each of its fields' meaning, dotted for a nested info's.
+    info: ClassVar[type]
+    fields: ClassVar[dict[str, FieldDoc]]
+
+    @classmethod
+    def catalog(cls) -> list[dict]:
+        """Every field a row of this kind carries, with its type, unit and meaning."""
+        typed = [(path, type_name(hint)) for path, hint in field_paths(cls.info)]
+        summary = [(path, "str" if path != "glance.fill" else "float") for path in SUMMARY_FIELDS]
+        docs = {**cls.fields, **SUMMARY_FIELDS}
+        return [
+            {
+                "name": path,
+                "type": kind,
+                "unit": None if docs[path].unit is None else docs[path].unit.value,
+                "meaning": docs[path].meaning,
+            }
+            for path, kind in (*typed, *summary)
+        ]
 
     @abstractmethod
     def dump(self, info) -> str:

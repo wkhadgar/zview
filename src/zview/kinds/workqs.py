@@ -5,7 +5,7 @@
 """``k_work_q`` as a reader sees it."""
 
 from zview.backend.base import WorkqInfo
-from zview.kinds.kind import Kind, State, level, waiters_text
+from zview.kinds.kind import FieldDoc, Kind, State, level, object_fields, waiters_text
 
 
 class Workqs(Kind):
@@ -14,6 +14,21 @@ class Workqs(Kind):
     title = "All Work Queues"
     # Plugged or draining, it refuses submissions from outside.
     pressure = "refusing"
+    info = WorkqInfo
+    fields = {
+        **object_fields("k_work_q"),
+        "flags": FieldDoc("Its raw flag bits: started (0), busy (1), draining (2), plugged (3)."),
+        "pending": FieldDoc(
+            "The work items waiting to run, in queue order, each named by its symbol or handler. "
+            "The item running has left the list."
+        ),
+        "is_pending_truncated": FieldDoc("More work was waiting than the 16 items zview walks."),
+        "thread_name": FieldDoc("The name of the thread that runs its work."),
+        "waiters": FieldDoc(
+            "The threads waiting for it to drain, in queue order. Null where the build's wait "
+            "queue layout cannot be walked."
+        ),
+    }
 
     def state(self, info: WorkqInfo) -> State:
         # First match wins.

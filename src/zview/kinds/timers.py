@@ -5,7 +5,7 @@
 """``k_timer`` as a reader sees it."""
 
 from zview.backend.base import TimerInfo
-from zview.kinds.kind import Kind, State, level, waiters_text
+from zview.kinds.kind import FieldDoc, Kind, State, Unit, level, object_fields, waiters_text
 
 
 def _caption(info: TimerInfo) -> str:
@@ -31,6 +31,34 @@ class Timers(Kind):
     key = "timers"
     label = "TMR"
     title = "All Timers"
+    info = TimerInfo
+    fields = {
+        **object_fields("k_timer"),
+        "is_running": FieldDoc("Its timeout is queued: it will expire."),
+        "period_ticks": FieldDoc(
+            "Its period in kernel ticks (CONFIG_SYS_CLOCK_TICKS_PER_SEC), 0 for a one-shot.",
+            Unit.TICKS,
+        ),
+        "status": FieldDoc(
+            "Expiries since the last k_timer_status_get or sync. k_timer_start resets it, and "
+            "it is 0 while a thread waits on the timer.",
+            Unit.COUNT,
+        ),
+        "expiry_fn": FieldDoc("The function it runs in ISR context on expiry.", Unit.ADDRESS),
+        "expiry_fn_symbol": FieldDoc("The expiry function's name, if the ELF knows."),
+        "stop_fn": FieldDoc("The function k_timer_stop runs.", Unit.ADDRESS),
+        "stop_fn_symbol": FieldDoc("The stop function's name, if the ELF knows."),
+        "waiters": FieldDoc(
+            "The thread waiting in k_timer_status_sync, if any. Null where the build's wait "
+            "queue layout cannot be walked."
+        ),
+        "expiry_fn_site": FieldDoc(
+            "The source path and line the expiry function is defined at, if the ELF knows."
+        ),
+        "stop_fn_site": FieldDoc(
+            "The source path and line the stop function is defined at, if the ELF knows."
+        ),
+    }
 
     def state(self, info: TimerInfo) -> State:
         return State(
