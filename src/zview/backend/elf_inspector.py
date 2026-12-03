@@ -28,7 +28,7 @@ from elftools.elf.sections import SymbolTableSection
 _CACHE_HMAC_KEY = hashlib.sha256(str(Path.home()).encode()).digest()
 _HMAC_SIZE = 32  # SHA-256 digest length in bytes
 
-_CACHE_SCHEMA_VERSION = 8
+_CACHE_SCHEMA_VERSION = 9
 
 # DWARF location opcodes: an object's own address, and the frame and register
 # forms a function local takes.
@@ -46,25 +46,38 @@ _ALIAS_TAGS = ("DW_TAG_typedef", "DW_TAG_const_type", "DW_TAG_volatile_type", "D
 # Tags of a type that holds no members.
 _SCALAR_TAGS = ("DW_TAG_base_type", "DW_TAG_enumeration_type", "DW_TAG_pointer_type")
 
+# DW_AT_encoding of a base type, as the kind it decodes as.
+_ENCODINGS = {
+    0x2: "bool",  # DW_ATE_boolean
+    0x4: "float",  # DW_ATE_float
+    0x5: "signed",  # DW_ATE_signed
+    0x6: "signed_char",  # DW_ATE_signed_char
+    0x7: "unsigned",  # DW_ATE_unsigned
+    0x8: "unsigned_char",  # DW_ATE_unsigned_char
+}
+
 
 class _TypeGraph:
     """The struct, union, array, alias and scalar types of a DWARF scan, by DIE offset."""
 
     def __init__(self) -> None:
-        # ("struct", name, size, ((member, offset, type), ...)),
-        # ("array", element type, dimensions), ("alias", target type) or
-        # ("scalar", size).
+        # ("struct", name, size, ((member, offset, type, bit size, bit position), ...),
+        # is a union), ("array", element type, dimensions), ("alias", target
+        # type, typedef name) or ("scalar", size, kind, name, ((value, enumerator), ...)).
+        # A member's bit size and position, from the struct's start, are None
+        # unless it is a bitfield. A scalar's kind is signed, unsigned,
+        # signed_char, unsigned_char, float, bool, enum or pointer.
         self.types: dict[int, tuple] = {}
         self._placements: dict[tuple[int, str], tuple[tuple[str, int], ...]] = {}
 
     def size(self, offset: int) -> int:
         """Byte size of the type at ``offset``, 0 when it was not recorded."""
         match self.types.get(offset):
-            case ("struct", _, size, _) | ("scalar", size):
+            case ("struct", _, size, *_) | ("scalar", size, *_):
                 return size
             case ("array", element, dimensions):
                 return math.prod(dimensions) * self.size(element)
-            case ("alias", target):
+            case ("alias", target, _):
                 return self.size(target)
         return 0
 
@@ -79,10 +92,10 @@ class _TypeGraph:
 
     def _walk(self, offset: int, struct_name: str):
         match self.types.get(offset):
-            case ("struct", name, _, _) if name == struct_name:
+            case ("struct", name, *_) if name == struct_name:
                 yield "", 0
-            case ("struct", _, _, members):
-                for member, member_offset, member_type in members:
+            case ("struct", _, _, members, _):
+                for member, member_offset, member_type, *_ in members:
                     prefix = f".{member}" if member else ""
                     for path, inner in self.placements(member_type, struct_name):
                         yield prefix + path, member_offset + inner
@@ -95,7 +108,7 @@ class _TypeGraph:
                     label = "".join(f"[{i}]" for i in index)
                     for path, inner in held:
                         yield label + path, position * stride + inner
-            case ("alias", target):
+            case ("alias", target, _):
                 yield from self.placements(target, struct_name)
 
 
@@ -135,6 +148,9 @@ class ElfInspector:
         self._decl_sites: dict[int, tuple[int, int, int]] = {}
         self._function_sites: dict[int, tuple[int, int, int]] = {}
         self._resolved_files: dict[tuple[int, int], str] = {}
+        # The type graph by DIE offset, and each global's (address, type, site).
+        self._types: dict[int, tuple] = {}
+        self._globals: dict[str, list[tuple[int, int, tuple[int, int, int] | None]]] = {}
         self._elfclass = 0
         self._is_little_endian = True
 
@@ -227,6 +243,8 @@ class ElfInspector:
             self._nested_instances = data["nested"]
             self._decl_sites = data["decl_sites"]
             self._function_sites = data["function_sites"]
+            self._types = data["types"]
+            self._globals = data["globals"]
             return True
 
         except (EOFError, ValueError, TypeError, KeyError, OSError):
@@ -257,6 +275,8 @@ class ElfInspector:
             "nested": self._nested_instances,
             "decl_sites": self._decl_sites,
             "function_sites": self._function_sites,
+            "types": self._types,
+            "globals": self._globals,
         }
 
         tmp = self._cache_file.with_suffix(".tmp")
@@ -344,6 +364,7 @@ class ElfInspector:
                 else None,
                 self._member_location(child),
                 child.attributes["DW_AT_type"].value + cu_offset,
+                *self._bitfield(child),
             )
             for child in die.iter_children()
             if child.tag == "DW_TAG_member" and "DW_AT_type" in child.attributes
@@ -353,7 +374,48 @@ class ElfInspector:
             name_attr.value.decode(errors="ignore") if name_attr else None,
             size_attr.value if size_attr else 0,
             members,
+            die.tag == "DW_TAG_union_type",
         )
+
+    def _bitfield(self, member) -> tuple[int | None, int | None]:
+        """
+        A member's bit size and its bit position from the struct's start, both
+        None unless it is a bitfield. DWARF 2 and 3 count the position from the
+        storage unit's most significant bit, which is read here as little endian.
+        """
+        size_attr = member.attributes.get("DW_AT_bit_size")
+        if size_attr is None:
+            return None, None
+        bits = size_attr.value
+        if (data_bit := member.attributes.get("DW_AT_data_bit_offset")) is not None:
+            return bits, data_bit.value
+        storage = member.attributes["DW_AT_byte_size"].value * 8
+        from_msb = member.attributes["DW_AT_bit_offset"].value
+        return bits, self._member_location(member) * 8 + storage - from_msb - bits
+
+    @staticmethod
+    def _scalar_type(die, address_size: int) -> tuple | None:
+        """A base type, an enum or a pointer as its type graph entry, None without a size."""
+        size_attr = die.attributes.get("DW_AT_byte_size")
+        if die.tag == "DW_TAG_pointer_type":
+            return ("scalar", size_attr.value if size_attr else address_size, "pointer", None, ())
+        if size_attr is None:
+            return None
+        name_attr = die.attributes.get("DW_AT_name")
+        name = name_attr.value.decode(errors="ignore") if name_attr else None
+        if die.tag == "DW_TAG_enumeration_type":
+            enumerators = tuple(
+                (
+                    child.attributes["DW_AT_const_value"].value,
+                    child.attributes["DW_AT_name"].value.decode(errors="ignore"),
+                )
+                for child in die.iter_children()
+                if child.tag == "DW_TAG_enumerator"
+            )
+            return ("scalar", size_attr.value, "enum", name, enumerators)
+        encoding = die.attributes.get("DW_AT_encoding")
+        kind = _ENCODINGS.get(encoding.value if encoding else None, "unsigned")
+        return ("scalar", size_attr.value, kind, name, ())
 
     @staticmethod
     def _array_type(die, cu_offset: int) -> tuple:
@@ -461,10 +523,14 @@ class ElfInspector:
                         graph.types[die.offset] = self._array_type(die, cu_offset)
                     elif die.tag in _ALIAS_TAGS and "DW_AT_type" in die.attributes:
                         target = die.attributes["DW_AT_type"].value + cu_offset
-                        graph.types[die.offset] = ("alias", target)
-                    elif die.tag in _SCALAR_TAGS and "DW_AT_byte_size" in die.attributes:
-                        size = die.attributes["DW_AT_byte_size"].value
-                        graph.types[die.offset] = ("scalar", size)
+                        name_attr = die.attributes.get("DW_AT_name")
+                        name = name_attr.value.decode(errors="ignore") if name_attr else None
+                        graph.types[die.offset] = ("alias", target, name)
+                    elif (
+                        die.tag in _SCALAR_TAGS
+                        and (scalar := self._scalar_type(die, address_size)) is not None
+                    ):
+                        graph.types[die.offset] = scalar
 
                     if die.tag == "DW_TAG_structure_type":
                         name_attr = die.attributes.get("DW_AT_name")
@@ -508,6 +574,9 @@ class ElfInspector:
                                 site = self._declaration_site(die, cu_offset, declaration)
                                 if site is not None:
                                     self._decl_sites[address] = site
+                                found = self._globals.setdefault(var_name, [])
+                                if all(at != address for at, _, _ in found):
+                                    found.append((address, type_offset, site))
 
                     elif die.tag == "DW_TAG_subprogram":
                         low_pc = die.attributes.get("DW_AT_low_pc")
@@ -517,6 +586,7 @@ class ElfInspector:
                             # Thumb code pointers carry bit 0 set.
                             self._function_sites[low_pc.value & ~1] = site
 
+            self._types = graph.types
             for (struct_name, member), type_offset in member_types.items():
                 if size := graph.size(type_offset):
                     self._struct_member_sizes.setdefault(struct_name, {})[member] = size
@@ -630,6 +700,16 @@ class ElfInspector:
         if struct_name not in self._struct_variables:
             return None
         return list(dict.fromkeys(self._struct_variables[struct_name]))
+
+    @property
+    def types(self) -> dict[int, tuple]:
+        """The type graph by DIE offset, each entry as ``_TypeGraph`` describes it."""
+        return self._types
+
+    def globals_named(self, name: str) -> list[tuple[int, int, tuple[str, int] | None]]:
+        """Each global named ``name``: its address, its type's DIE offset and its site."""
+        found = self._globals.get(name, [])
+        return [(at, type_offset, self._resolve_site(site)) for at, type_offset, site in found]
 
     def decl_site(self, address: int) -> tuple[str, int] | None:
         """``(path, line)`` where the object at ``address`` is declared, if known."""
