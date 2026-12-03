@@ -706,6 +706,12 @@ class ElfInspector:
         """The type graph by DIE offset, each entry as ``_TypeGraph`` describes it."""
         return self._types
 
+    def type_size(self, offset: int) -> int:
+        """Byte size of the type at ``offset``, 0 when it was not recorded."""
+        graph = _TypeGraph()
+        graph.types = self._types
+        return graph.size(offset)
+
     def globals_named(self, name: str) -> list[tuple[int, int, tuple[str, int] | None]]:
         """Each global named ``name``: its address, its type's DIE offset and its site."""
         found = self._globals.get(name, [])

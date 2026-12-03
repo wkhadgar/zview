@@ -16,6 +16,7 @@ from zview.kernel.groups import GROUPS
 from zview.kernel.layout import KernelLayout
 from zview.kernel.object_names import label_instances
 from zview.kernel.session import Session
+from zview.kernel.symbols import SymbolError, decode, type_name
 from zview.selection import Selection
 
 
@@ -185,6 +186,47 @@ class ZScraper:
                 if self.available[key]
             }
         )
+
+    def read_symbol(self, name: str, max_bytes: int) -> dict:
+        """
+        Read the global ``name``, or ``FILE:NAME`` for one of several statics,
+        whole and decoded from its DWARF type. Raises ``SymbolError`` when it is
+        unknown, ambiguous, over ``max_bytes`` or of a type zview cannot decode.
+        """
+        file, _, symbol = name.rpartition(":")
+        found = [
+            (at, type_offset, site)
+            for at, type_offset, site in self._elf_inspector.globals_named(symbol)
+            if not file or (site is not None and site[0].endswith(file))
+        ]
+        if not found:
+            raise SymbolError(f"No global named {name} has an address in this ELF.")
+        if len(found) > 1:
+            where = ", ".join(f"{site[0]}:{site[1]}" if site else hex(at) for at, _, site in found)
+            raise SymbolError(f"Several globals are named {symbol}: {where}. Ask for FILE:NAME.")
+
+        address, type_offset, site = found[0]
+        types = self._elf_inspector.types
+        size = self._elf_inspector.type_size(type_offset)
+        if not size:
+            raise SymbolError(f"zview cannot size {symbol}, a {type_name(types, type_offset)}.")
+        if size > max_bytes:
+            raise SymbolError(f"{symbol} is {size} bytes, over the {max_bytes}-byte limit.")
+
+        self._m_scraper.begin_batch()
+        try:
+            data = bytes(self._m_scraper.read_bytes(address, size))
+        finally:
+            self._m_scraper.end_batch()
+        is_little = self._endianess == "little"
+        return {
+            "name": symbol,
+            "address": address,
+            "size": size,
+            "type": type_name(types, type_offset),
+            "site": site,
+            "value": decode(types, self._elf_inspector.type_size, type_offset, data, is_little),
+        }
 
     def _poll_groups(self) -> dict:
         """

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from zview.backend.replay import ReplayComplete
 from zview.frames import Fatal, Frame, FrameHistory, Notice, ReplayEnd
 from zview.kernel.group import BrokenFrame
+from zview.kernel.symbols import SymbolError
 from zview.kernel.threads import USAGE_WINDOW_MAX
 from zview.orchestrator import ZScraper
 from zview.selection import Selection
@@ -193,6 +194,17 @@ class Core:
         """
         with self._reading:
             self.scraper.groups[group].detailed = address
+
+    def read_symbol(self, name: str, max_bytes: int) -> dict:
+        """
+        Read a global variable once, outside the frame and between its reads,
+        decoded from its DWARF type. Raises ``SymbolError`` on a recording,
+        which holds no such read, and as ``ZScraper.read_symbol`` does.
+        """
+        if not self.is_live:
+            raise SymbolError("A recording holds only the reads it was made with: no symbols.")
+        with self._reading:
+            return self.scraper.read_symbol(name, max_bytes)
 
     def refresh(self) -> None:
         """Find the target's rows again, and clear the baselines the next frame seeds."""
