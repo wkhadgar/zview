@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from zview.backend.base import ThreadInfo, ThreadRuntime
+from zview.backend.base import HeapInfo, ThreadInfo, ThreadRuntime
 from zview.frontend.tui.views.kernel_object_list import KernelObjectListView
 from zview.kernel.groups import GROUPS
 from zview.kinds import BY_KEY, KINDS
@@ -64,3 +64,15 @@ def test_a_kinds_catalog_types_nested_fields_by_their_dotted_path():
     assert catalog["runtime.cpu"]["type"] == "float | None"
     assert catalog["runtime.cpu"]["unit"] == "percent"
     assert catalog["glance.level"]["type"] == "str"
+
+
+def test_a_heaps_chunk_map_folds_neighbours_alike_into_runs_in_order():
+    used, free = {"used": True, "size": 16}, {"used": False, "size": 16}
+    heap = HeapInfo("bench_heap", 0x2000, 528, 48, 64, 8.3, [used, used, free, used], ())
+
+    row = BY_KEY["heaps"].to_json(heap)
+
+    assert row["chunks"] == [[True, 16, 2], [False, 16, 1], [True, 16, 1]]
+    assert {e["name"]: e for e in BY_KEY["heaps"].catalog()}["chunks"]["type"] == (
+        "list[list] | None"
+    )

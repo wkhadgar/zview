@@ -57,10 +57,14 @@ class Unit(enum.Enum):
 
 @dataclass(frozen=True)
 class FieldDoc:
-    """A field's meaning, and its unit where it is a number."""
+    """
+    A field's meaning, its unit where it is a number, and its type in JSON where
+    ``to_json`` writes it in another shape than the row holds it.
+    """
 
     meaning: str
     unit: Unit | None = None
+    json_type: str | None = None
 
 
 # The fields every kind's JSON adds to its info's own.
@@ -142,7 +146,7 @@ class Kind(ABC):
         return [
             {
                 "name": path,
-                "type": kind,
+                "type": docs[path].json_type or kind,
                 "unit": None if docs[path].unit is None else docs[path].unit.value,
                 "meaning": docs[path].meaning,
             }

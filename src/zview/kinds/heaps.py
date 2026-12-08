@@ -8,6 +8,20 @@ from zview.backend.base import HeapInfo
 from zview.kinds.kind import FieldDoc, Kind, State, Unit, level, object_fields, waiters_text
 
 
+def chunk_runs(chunks: list[dict]) -> list[list]:
+    """
+    A chunk map as ``[used, size, count]`` runs in address order: ``count``
+    neighbouring chunks alike in use and size.
+    """
+    runs: list[list] = []
+    for chunk in chunks:
+        if runs and runs[-1][0] == chunk["used"] and runs[-1][1] == chunk["size"]:
+            runs[-1][2] += 1
+        else:
+            runs.append([chunk["used"], chunk["size"], 1])
+    return runs
+
+
 class Heaps(Kind):
     key = "heaps"
     label = "HEP"
@@ -29,10 +43,19 @@ class Heaps(Kind):
             Unit.PERCENT,
         ),
         "chunks": FieldDoc(
-            "The chunk map in address order, each chunk used or free with its size in bytes, "
-            "its header included. Null unless the heap is read in full."
+            "The chunk map in address order as [used, size, count] runs of neighbouring "
+            "chunks alike, each size in bytes with its header. Null unless the heap is read "
+            "in full.",
+            json_type="list[list] | None",
         ),
     }
+
+    def to_json(self, info: HeapInfo) -> dict:
+        """The info as every kind writes it, with its chunk map folded into runs."""
+        row = super().to_json(info)
+        if row["chunks"]:
+            row["chunks"] = chunk_runs(row["chunks"])
+        return row
 
     def state(self, info: HeapInfo) -> State:
         return State(
