@@ -53,7 +53,7 @@ manifest:
   projects:
     - name: zview
       url: https://github.com/wkhadgar/zview
-      revision: main
+      revision: v0.30.1
       path: modules/tools/zview
       west-commands: scripts/west-commands.yml
 ```
@@ -88,6 +88,39 @@ west packages pip --install
 ```
 
 Run `west zview-gui` to open the GUI for your Zephyr build.
+
+</details>
+
+<details>
+<summary><strong>ZView MCP</strong></summary>
+
+To let an AI agent read your target, add `zview-mcp` to the same allowlist:
+
+```yaml
+      import:
+        name-allowlist:
+          - zview-mcp
+```
+
+Fetch it and install its Python dependencies:
+
+```sh
+west update
+west packages pip --install
+```
+
+Any MCP client that starts stdio servers can run it: give it the command
+`west zview-mcp`, started from the workspace. Most clients take it as:
+
+```json
+{
+  "mcpServers": {
+    "zview": { "command": "west", "args": ["zview-mcp"] }
+  }
+}
+```
+
+The agent opens the target itself, with the arguments `west zview` takes.
 
 </details>
 

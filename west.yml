@@ -10,3 +10,9 @@ manifest:
       path: modules/tools/zview-gui
       groups: [zview-plugins]
       west-commands: scripts/west-commands.yml
+    - name: zview-mcp
+      remote: zano-systems
+      revision: v0.1.0
+      path: modules/tools/zview-mcp
+      groups: [zview-plugins]
+      west-commands: scripts/west-commands.yml
