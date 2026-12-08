@@ -27,6 +27,8 @@ class Group(ABC):
     replay only those the recording names too. ``discover`` finds its rows
     after connect, and ``walk`` reads them every frame as ``{label: row}``. One
     instance lives per ELF load, so what a group keeps across frames is its own.
+    ``detail_fields`` are the fields a full read of one row fills, the row its
+    ``detailed`` address names, and none for a group without one.
     """
 
     key: ClassVar[str]
@@ -34,6 +36,7 @@ class Group(ABC):
     required: ClassVar[tuple[FieldTable, ...]] = ()
     optional: ClassVar[tuple[FieldTable, ...]] = ()
     parts: ClassVar[tuple[str, ...]] = ()
+    detail_fields: ClassVar[tuple[str, ...]] = ()
 
     def capture_all(self) -> None:  # noqa: B027
         """Read every detail a view may ask for, as a recording holds them all."""

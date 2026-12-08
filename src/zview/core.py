@@ -187,10 +187,17 @@ class Core:
         except RuntimeError as e:
             self._publish(Notice(f"Unable to update available threads [{e}]"))
 
+    @property
+    def detail_fields(self) -> dict[str, tuple[str, ...]]:
+        """The groups found that have a full read, and the fields it fills."""
+        groups = self.scraper.groups
+        return {key: groups[key].detail_fields for key in self.groups if groups[key].detail_fields}
+
     def detail(self, group: str, address: int | None) -> None:
         """
         Read the object at ``address`` in full, as a detail view shows it, or
-        no object of ``group`` in full. A heap's is its chunk map.
+        no object of ``group`` in full. ``detail_fields`` names the groups that
+        have a full read.
         """
         with self._reading:
             self.scraper.groups[group].detailed = address
