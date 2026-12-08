@@ -5,7 +5,21 @@
 """``k_heap`` as a reader sees it."""
 
 from zview.backend.base import HeapInfo
-from zview.kinds.kind import Kind, State, level, waiters_text
+from zview.kinds.kind import FieldDoc, Kind, State, Unit, level, object_fields, waiters_text
+
+
+def chunk_runs(chunks: list[dict]) -> list[list]:
+    """
+    A chunk map as ``[used, size, count]`` runs in address order: ``count``
+    neighbouring chunks alike in use and size.
+    """
+    runs: list[list] = []
+    for chunk in chunks:
+        if runs and runs[-1][0] == chunk["used"] and runs[-1][1] == chunk["size"]:
+            runs[-1][2] += 1
+        else:
+            runs.append([chunk["used"], chunk["size"], 1])
+    return runs
 
 
 class Heaps(Kind):
@@ -14,6 +28,34 @@ class Heaps(Kind):
     title = "All Heaps"
     # A heap with nothing free blocks the next allocation.
     pressure = "exhausted"
+    info = HeapInfo
+    fields = {
+        **object_fields("k_heap"),
+        "address": FieldDoc("Where its z_heap is in target memory.", Unit.ADDRESS),
+        "free_bytes": FieldDoc("Free bytes, chunk headers left out.", Unit.BYTES),
+        "allocated_bytes": FieldDoc("Allocated bytes, chunk headers left out.", Unit.BYTES),
+        "max_allocated_bytes": FieldDoc(
+            "The most allocated_bytes ever were, which holds between polls.", Unit.BYTES
+        ),
+        "usage_percent": FieldDoc(
+            "allocated_bytes over free_bytes plus allocated_bytes. That total shrinks as the "
+            "heap splits into more chunks, each with a header.",
+            Unit.PERCENT,
+        ),
+        "chunks": FieldDoc(
+            "The chunk map in address order as [used, size, count] runs of neighbouring "
+            "chunks alike, each size in bytes with its header. Null unless the heap is read "
+            "in full.",
+            json_type="list[list] | None",
+        ),
+    }
+
+    def to_json(self, info: HeapInfo) -> dict:
+        """The info as every kind writes it, with its chunk map folded into runs."""
+        row = super().to_json(info)
+        if row["chunks"]:
+            row["chunks"] = chunk_runs(row["chunks"])
+        return row
 
     def state(self, info: HeapInfo) -> State:
         return State(

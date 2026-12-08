@@ -5,7 +5,7 @@
 """``k_mem_slab`` as a reader sees it."""
 
 from zview.backend.base import MemSlabInfo
-from zview.kinds.kind import Kind, State, level, waiters_text
+from zview.kinds.kind import FieldDoc, Kind, State, Unit, level, object_fields, waiters_text
 
 
 class MemSlabs(Kind):
@@ -14,6 +14,18 @@ class MemSlabs(Kind):
     title = "All Slabs"
     # An exhausted slab blocks the next allocation.
     pressure = "exhausted"
+    info = MemSlabInfo
+    fields = {
+        **object_fields("k_mem_slab"),
+        "num_blocks": FieldDoc("The blocks it owns.", Unit.COUNT),
+        "block_size": FieldDoc("Each block's size.", Unit.BYTES),
+        "num_used": FieldDoc("The blocks handed out.", Unit.COUNT),
+        "max_used": FieldDoc(
+            "The most blocks ever handed out at once, which holds between polls. Null without "
+            "CONFIG_MEM_SLAB_TRACE_MAX_UTILIZATION.",
+            Unit.COUNT,
+        ),
+    }
 
     def state(self, info: MemSlabInfo) -> State:
         return State(

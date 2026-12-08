@@ -271,9 +271,15 @@ def _graph(types: dict[int, tuple]):
 # A 128-byte thread, a work queue holding one at offset 16, and a typedef of it.
 _THREAD, _QUEUE, _QUEUE_T = 1, 2, 3
 _TYPES = {
-    _THREAD: ("struct", "k_thread", 128, ()),
-    _QUEUE: ("struct", "k_work_q", 160, (("queue", 0, 99), ("thread", 16, _THREAD))),
-    _QUEUE_T: ("alias", _QUEUE),
+    _THREAD: ("struct", "k_thread", 128, (), False),
+    _QUEUE: (
+        "struct",
+        "k_work_q",
+        160,
+        (("queue", 0, 99, None, None), ("thread", 16, _THREAD, None, None)),
+        False,
+    ),
+    _QUEUE_T: ("alias", _QUEUE, "k_work_q_t"),
 }
 
 
@@ -299,7 +305,7 @@ def test_a_two_dimensional_array_is_laid_out_row_by_row():
 
 
 def test_a_zero_length_array_and_an_unrecorded_type_hold_nothing():
-    """A pointer is never recorded, so a thread behind one is not held."""
+    """A thread behind a pointer is not held: a pointer is a scalar."""
     graph = _graph({**_TYPES, 4: ("array", _THREAD, (0,))})
 
     assert graph.placements(4, "k_thread") == ()
@@ -307,6 +313,6 @@ def test_a_zero_length_array_and_an_unrecorded_type_hold_nothing():
 
 
 def test_a_type_that_loops_back_to_itself_ends_the_walk():
-    graph = _graph({**_TYPES, 4: ("struct", "loop", 8, (("self", 0, 4),))})
+    graph = _graph({**_TYPES, 4: ("struct", "loop", 8, (("self", 0, 4, None, None),), False)})
 
     assert graph.placements(4, "k_thread") == ()

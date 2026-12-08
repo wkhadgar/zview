@@ -5,13 +5,34 @@
 """``k_mutex`` as a reader sees it."""
 
 from zview.backend.base import MutexInfo, MutexState
-from zview.kinds.kind import Kind, Level, State, level, waiters_text
+from zview.kinds.kind import (
+    FieldDoc,
+    Kind,
+    Level,
+    State,
+    Unit,
+    level,
+    object_fields,
+    waiters_text,
+)
 
 
 class Mutexes(Kind):
     key = "mutexes"
     label = "MTX"
     title = "All Mutexes"
+    info = MutexInfo
+    fields = {
+        **object_fields("k_mutex"),
+        "lock_count": FieldDoc(
+            "How many times its owner locked it without unlocking: its recursion depth.",
+            Unit.COUNT,
+        ),
+        "owner_address": FieldDoc("The k_thread holding it, or 0 when free.", Unit.ADDRESS),
+        "owner_name": FieldDoc(
+            "The holding thread's name. Null when free or when the owner is no thread zview found."
+        ),
+    }
 
     def state(self, info: MutexInfo) -> State:
         if not info.is_locked:

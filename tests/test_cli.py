@@ -548,3 +548,28 @@ def test_a_failure_without_a_message_reports_its_type(spied_log):
     log_path, _ = spied_log
 
     assert cli.failure_report(ValueError()) == f"ValueError (traceback in {log_path})"
+
+
+def _target_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="frontend")
+    cli.add_target_arguments(parser)
+    return parser
+
+
+def test_a_frontend_given_a_recording_replays_it_unpaced_with_its_own_line():
+    """A frontend outside zview moves through a recording at its own speed."""
+    parser = _target_parser()
+
+    target, selection = cli.target_from_args(
+        parser, parser.parse_args(["-e", str(_ELF), "-i", str(_FIXTURE)])
+    )
+
+    assert (target.recording, target.is_paced, selection) == (str(_FIXTURE), False, None)
+
+
+def test_a_frontend_refuses_a_recording_and_a_probe_at_once():
+    parser = _target_parser()
+    args = parser.parse_args(["-e", str(_ELF), "-i", str(_FIXTURE), "-r", "pyocd"])
+
+    with pytest.raises(SystemExit):
+        cli.target_from_args(parser, args)

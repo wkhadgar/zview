@@ -5,7 +5,7 @@
 """``k_sem`` as a reader sees it."""
 
 from zview.backend.base import SemaphoreInfo
-from zview.kinds.kind import Kind, State, level, waiters_text
+from zview.kinds.kind import FieldDoc, Kind, State, Unit, level, object_fields, waiters_text
 
 
 def _count(info: SemaphoreInfo, unlimited: str, uninitialized: str) -> str:
@@ -25,6 +25,16 @@ class Semaphores(Kind):
     key = "semaphores"
     label = "SEM"
     title = "All Semaphores"
+    info = SemaphoreInfo
+    fields = {
+        **object_fields("k_sem"),
+        "count": FieldDoc("Its count: the gives not yet taken.", Unit.COUNT),
+        "limit": FieldDoc(
+            "The highest count it can hold. 0 before k_sem_init, and 4294967295 "
+            "(K_SEM_MAX_LIMIT) for no limit.",
+            Unit.COUNT,
+        ),
+    }
 
     def state(self, info: SemaphoreInfo) -> State:
         return State(

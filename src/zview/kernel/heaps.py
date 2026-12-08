@@ -128,6 +128,7 @@ class Heaps(Group):
     optional = (HEAP_OPTIONAL_FIELDS,)
     # Each heap's wait queue, walked since after heaps were first read.
     parts = ("heap_waiters",)
+    detail_fields = ("chunks",)
 
     def __init__(self) -> None:
         # Every heap's chunk map is read each frame while ``is_capturing_all`` is
