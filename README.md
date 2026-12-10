@@ -53,7 +53,7 @@ manifest:
   projects:
     - name: zview
       url: https://github.com/wkhadgar/zview
-      revision: v0.30.1
+      revision: v0.31.0
       path: modules/tools/zview
       west-commands: scripts/west-commands.yml
 ```
