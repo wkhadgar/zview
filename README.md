@@ -53,7 +53,7 @@ manifest:
   projects:
     - name: zview
       url: https://github.com/wkhadgar/zview
-      revision: v0.30.1
+      revision: v0.31.0
       path: modules/tools/zview
       west-commands: scripts/west-commands.yml
 ```
@@ -170,10 +170,27 @@ ZView is invoked through one of four commands. Bare `zview` with no command runs
 | `--period` | `live`, `record`, `dump` | Minimum polling period in seconds (default: `0.10`). A frame that takes longer is followed by the next one right away. |
 | `--usage-window` | `live`, `replay` | Sum the CPU and load shares over the last N polls, up to 64 (default: `1`, each poll alone). |
 | `--match` | all | Read only the rows this line matches, the line **/** edits (default: `*`). `--match '*, heaps:!*'` reads everything but the heaps. |
+| `--profile` | all | Take the options not given from this profile of the nearest `zview.toml` (default: the file's default profile, if it names one). |
 
 Patterns follow two rules. Excludes always win: `threads:worker*, !worker_3` skips `worker_3`. A group's own includes replace the bare ones: `*, heaps:min_*` narrows only the heaps.
 
 The groups are `threads`, `heaps`, `semaphores`, `mutexes`, `msgqs`, `mem_slabs`, `workqs` and `timers`. Reading fewer rows makes each frame shorter. A recording keeps the selection it was made with, and a replay reads the same rows. On `replay` and `dump -i` the line filters only what is shown, and `replay` starts from the recording's own line. A pattern that matches no row is reported, in the message log on `live` and `replay`, and on stderr otherwise.
+
+### Profiles
+
+A `zview.toml` holds named sets of options, keyed by their long names. ZView takes the nearest one from the current directory up, else `~/.config/zview/zview.toml`, so a team can keep one beside its app:
+
+```toml
+default = "bench"
+
+[profile.bench]
+runner = "pyocd"
+runner-target = "rp2350"
+frequency = "10M"
+usage-window = 4
+```
+
+Options given on the command line win, and a command skips the options it does not take.
 
 ### Command-specific arguments
 

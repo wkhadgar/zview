@@ -8,6 +8,7 @@ dependencies = [
   "pyelftools>=0.32",
   "pyocd>=0.38.0",
   "pylink-square>=1.7.0",
+  "tomli>=1.1; python_version < '3.11'",
 ]
 classifiers = [
   "Development Status :: 3 - Alpha",

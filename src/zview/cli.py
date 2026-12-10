@@ -4,9 +4,11 @@ import json
 import logging
 import sys
 from collections.abc import Callable
+from pathlib import Path
 
 from pyocd.utility.cmdline import convert_frequency
 
+from zview import profile
 from zview.frontend.zview_tui import tui_run
 from zview.kernel.threads import USAGE_WINDOW_MAX
 from zview.kinds import KINDS
@@ -73,7 +75,7 @@ def _add_live_target(parser: argparse.ArgumentParser) -> None:
         dest="jlink_ip",
         metavar="HOST[:PORT]",
         default=None,
-        help="Connect to a J-Link over IP (ie: J-Link Remote Server)"
+        help="Connect to a J-Link over IP (ie: J-Link Remote Server) "
         "instead of USB. Only used with '-r jlink'.",
     )
     parser.add_argument(
@@ -119,28 +121,67 @@ def _add_selection(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_profile(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--profile",
+        metavar="NAME",
+        default=None,
+        help=f"Take unset options from profile NAME of the nearest {profile.FILE_NAME} "
+        "(default: its default profile, if it names one).",
+    )
+
+
+def apply_profile(args: argparse.Namespace, commands: dict[str, argparse.ArgumentParser]) -> None:
+    """
+    Fill the options ``args`` was not given from its profile.
+    Raises ``ProfileError`` for a profile asked for that no file holds.
+    """
+    path = profile.find_file(Path.cwd())
+    if path is None:
+        if args.profile is not None:
+            raise profile.ProfileError(f"--profile {args.profile}: no {profile.FILE_NAME} found.")
+        return
+
+    profile.apply(args, profile.load(path, args.profile), commands, path.parent)
+
+
 def _selection(args: argparse.Namespace) -> Selection:
     return Selection().with_pattern_line(args.match)
+
+
+def _recording(action: type[argparse.Action]) -> type[argparse.Action]:
+    """``action``, also adding its destination to the namespace's ``given`` set."""
+
+    class Given(action):
+        def __call__(self, parser, namespace, values, option_string=None):
+            super().__call__(parser, namespace, values, option_string)
+            namespace.given = {*getattr(namespace, "given", ()), self.dest}
+
+    return Given
 
 
 def register_commands(
     sub: argparse._SubParsersAction,
     *,
     subcommand_epilogs: dict[str, str] | None = None,
-) -> None:
+) -> dict[str, argparse.ArgumentParser]:
     """
-    Add the live/record/replay/dump subparsers to ``sub``.
+    Add the live/record/replay/dump subparsers to ``sub``, and return them by name.
     ``subcommand_epilogs`` maps command name -> epilog text.
     """
     epilogs = subcommand_epilogs or {}
 
     def _sub(name: str, summary: str) -> argparse.ArgumentParser:
-        return sub.add_parser(
+        parser = sub.add_parser(
             name,
             help=summary,
             epilog=epilogs.get(name),
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
+        for kind, action in list(parser._registries["action"].items()):
+            parser.register("action", kind, _recording(action))
+        _add_profile(parser)
+        return parser
 
     p_live = _sub("live", "Attach to a probe and render the TUI (default).")
     _add_elf(p_live)
@@ -211,6 +252,8 @@ def register_commands(
     )
     _add_period(p_dump)
     _add_selection(p_dump)
+
+    return sub.choices
 
 
 def _wants_runner(args: argparse.Namespace) -> bool:
@@ -299,7 +342,7 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
 def _build_parser(
     prog: str = "zview",
     subcommand_epilogs: dict[str, str] | None = None,
-) -> argparse.ArgumentParser:
+) -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]:
     parser = argparse.ArgumentParser(
         prog=prog,
         description="ZView - Zephyr RTOS runtime visualizer over SWD.",
@@ -307,8 +350,8 @@ def _build_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = parser.add_subparsers(dest="cmd", metavar="COMMAND", required=True)
-    register_commands(sub, subcommand_epilogs=subcommand_epilogs)
-    return parser
+    commands = register_commands(sub, subcommand_epilogs=subcommand_epilogs)
+    return parser, commands
 
 
 def _parse_args(
@@ -316,8 +359,13 @@ def _parse_args(
     prog: str = "zview",
     subcommand_epilogs: dict[str, str] | None = None,
 ) -> argparse.Namespace:
-    parser = _build_parser(prog=prog, subcommand_epilogs=subcommand_epilogs)
+    parser, commands = _build_parser(prog=prog, subcommand_epilogs=subcommand_epilogs)
     args = parser.parse_args(argv)
+
+    try:
+        apply_profile(args, commands)
+    except profile.ProfileError as e:
+        parser.error(str(e))
 
     if args.build_dir is not None:
         try:

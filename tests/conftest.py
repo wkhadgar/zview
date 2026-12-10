@@ -24,6 +24,15 @@ def _a_log_of_their_own(tmp_path_factory):
         yield
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_user_profiles(tmp_path_factory):
+    """The tests read no zview.toml from the user's config."""
+    config = tmp_path_factory.mktemp("config")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("XDG_CONFIG_HOME", str(config))
+        yield
+
+
 @pytest.fixture
 def app() -> ZView:
     """A ``ZView`` on a core over a mocked scraper, built without a terminal."""
