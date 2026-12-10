@@ -57,18 +57,10 @@ class ZViewCommand(WestCommand):
         )
         sub = parser.add_subparsers(dest="cmd", metavar="COMMAND")
         self.commands = cli.register_commands(sub, subcommand_epilogs=_build_subcommand_epilogs())
+        live = self.commands["live"]._actions
         parser.set_defaults(
             cmd="live",
-            elf_file=None,
-            build_dir=None,
-            domain=None,
-            runner=None,
-            runner_target=None,
-            frequency=None,
-            period=0.10,
-            usage_window=1,
-            match="*",
-            profile=None,
+            **{a.dest: a.default for a in live if a.default is not argparse.SUPPRESS},
         )
         return parser
 
