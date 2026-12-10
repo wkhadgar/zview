@@ -503,13 +503,18 @@ class TUIThreadInfo:
         )
         col_pos += self._thread_name_width + 1
 
-        # Thread CPUs
-        cpu_display = _fit_str(_or_dash(runtime.cpu_normalized, "{:.2f}%"), self._cpu_usage_width)
+        # Thread CPUs, or the word for a thread that ended.
+        cpu_text, load_text = (
+            ("dead", "dead")
+            if thread_info.is_dead
+            else (_or_dash(runtime.cpu_normalized, "{:.2f}%"), _or_dash(runtime.cpu, "{:.1f}%"))
+        )
+        cpu_display = _fit_str(cpu_text, self._cpu_usage_width)
         _addstr_clipped(stdscr, y, col_pos, cpu_display, screen_w)
         col_pos += self._cpu_usage_width + 1
 
         # Thread Loads
-        load_display = _fit_str(_or_dash(runtime.cpu, "{:.1f}%"), self._load_usage_width)
+        load_display = _fit_str(load_text, self._load_usage_width)
         _addstr_clipped(stdscr, y, col_pos, load_display, screen_w)
         col_pos += self._load_usage_width + 1
 

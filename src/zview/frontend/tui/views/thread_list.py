@@ -143,8 +143,9 @@ class ThreadListView(BaseStateView):
 
         table_start = 4
 
-        # A muted thread's last values would add stale numbers to the totals.
-        read = [t for t in threads if ("threads", t.name) not in muted]
+        # A muted or dead thread's last values would add stale numbers to the totals.
+        dimmed = {t.name for t in threads if t.is_dead or ("threads", t.name) in muted}
+        read = [t for t in threads if t.name not in dimmed]
         runtimes = [t.runtime for t in read if t.runtime]
         stack_size_sum = _total([t.stack_size for t in read])
         stack_watermark_sum = _total([r.stack_watermark for r in runtimes])
@@ -187,7 +188,7 @@ class ThreadListView(BaseStateView):
                 0,
                 thread,
                 is_selected=(absolute_idx == self.cursor),
-                is_muted=("threads", thread.name) in muted,
+                is_muted=thread.name in dimmed,
             )
 
         if not threads:

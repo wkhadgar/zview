@@ -5,6 +5,7 @@
 """Zephyr ``k_thread`` group, with its thread list and static thread walkers."""
 
 from collections import deque
+from dataclasses import replace
 from itertools import islice
 from typing import Literal
 
@@ -192,12 +193,14 @@ def walk_static_threads(
     endianess: Literal["little", "big"],
     has_names: bool,
     max_threads: int = 64,
+    is_dead_kept: bool = False,
 ) -> dict[str, ThreadInfo]:
     """
     Read the statically allocated ``k_thread`` objects, ``{path: addresses}``, and
-    return the live ones as ``{name: ThreadInfo}``, for a build without the
-    kernel's thread list. Wrapped in a single ``begin_batch``/``end_batch``.
-    Raises ``RuntimeError``, after the batch ends, when a read fails.
+    return the live ones, and the dead ones when ``is_dead_kept``, as
+    ``{name: ThreadInfo}`` with their state. Wrapped in a single
+    ``begin_batch``/``end_batch``. Raises ``RuntimeError``, after the batch
+    ends, when a read fails.
 
     An object still all zero was never created. A thread the build does not name
     is named after its object.
@@ -221,7 +224,8 @@ def walk_static_threads(
         state = (
             0 if layout.thread_state is None else _byte_at(words, layout.thread_state, endianess)
         )
-        if not any(words) or state & (_THREAD_DUMMY | _THREAD_DEAD):
+        skipped = _THREAD_DUMMY if is_dead_kept else _THREAD_DUMMY | _THREAD_DEAD
+        if not any(words) or state & skipped:
             continue
 
         name = _name_at(words, layout.thread_name, endianess) if has_names else ""
@@ -235,9 +239,28 @@ def walk_static_threads(
             _word_at(words, layout.stack_size),
             name,
             None,
+            state=state,
         )
 
     scraper.end_batch()
+    return threads
+
+
+def _with_dead(
+    listed: dict[str, ThreadInfo], static: dict[str, ThreadInfo], max_threads: int
+) -> dict[str, ThreadInfo]:
+    """
+    ``listed``, the kernel's threads, then the dead ones of ``static`` it no
+    longer holds, kept apart by address where a name repeats, up to ``max_threads``.
+    """
+    threads = dict(listed)
+    addresses = {thread.address for thread in listed.values()}
+    for name, thread in static.items():
+        if len(threads) == max_threads:
+            break
+        if thread.address in addresses or not (thread.state or 0) & _THREAD_DEAD:
+            continue
+        threads[name if name not in threads else f"{name} @ 0x{thread.address:X}"] = thread
     return threads
 
 
@@ -261,9 +284,10 @@ class Threads(Group):
     # the stack scan skipped on a build that leaves its stacks unfilled,
     # every thread's usage counter read first, as of one instant, the scan
     # started above the stack sentinel, threads that share a name kept apart,
-    # the threads' counters read on a build without the kernel-wide one, and
-    # those counters read in one pass however the stamps moved. A recording
-    # taken before each holds those reads the way they were made then.
+    # the threads' counters read on a build without the kernel-wide one, those
+    # counters read in one pass however the stamps moved, and the static
+    # threads that ended kept and read. A recording taken before each holds
+    # those reads the way they were made then.
     parts = (
         "merged_thread_meta",
         "unfilled_stacks",
@@ -272,6 +296,7 @@ class Threads(Group):
         "distinct_names",
         "thread_usage_alone",
         "single_usage_pass",
+        "dead_threads",
     )
     max_threads = 64
 
@@ -288,6 +313,8 @@ class Threads(Group):
         self.infos: dict[int, ThreadInfo] = {}
         self.idle_addresses: tuple[int, ...] = ()
         self.last_cycles: dict[int, int] = {}
+        # Each thread as last read alive, by address.
+        self._alive: dict[int, ThreadInfo] = {}
         # The frames the CPU and load shares are summed over, and the usage
         # deltas of the last ones.
         self.usage_window = 1
@@ -314,7 +341,9 @@ class Threads(Group):
     def discover(self, session: Session) -> dict[str, list[int]]:
         """
         ``{name: [address]}`` of the threads alive now: the kernel's list, or
-        without it the statically allocated ``k_thread`` objects.
+        without it the statically allocated ``k_thread`` objects. With the
+        ``dead_threads`` part, the static objects that ended too, which the
+        kernel's list no longer holds.
         """
         elf, layout = session.elf, session.layout
         kernel = elf.get_symbol_info("_kernel", "address")[0]
@@ -341,6 +370,7 @@ class Threads(Group):
         self._byteorder = endianess
 
         has_names = layout.thread_name is not None
+        is_dead_kept = session.has_part("dead_threads")
         if layout.threads_head is not None:
             threads = walk_thread_list(
                 session.scraper,
@@ -352,9 +382,9 @@ class Threads(Group):
                 self.max_threads,
                 is_distinct=session.has_part("distinct_names"),
             )
-        else:
+        if layout.threads_head is None or is_dead_kept:
             # Without the kernel's list, the threads are the ones allocated statically.
-            threads = walk_static_threads(
+            static = walk_static_threads(
                 session.scraper,
                 elf,
                 elf.find_nested_instances("k_thread"),
@@ -362,7 +392,12 @@ class Threads(Group):
                 endianess,
                 has_names,
                 self.max_threads,
+                is_dead_kept,
             )
+        if layout.threads_head is None:
+            threads = static
+        elif is_dead_kept:
+            threads = _with_dead(threads, static, self.max_threads)
 
         self.infos = {thread.address: thread for thread in threads.values()}
         # A rebuilt list can hand the same address to a different thread.
@@ -411,6 +446,7 @@ class Threads(Group):
     def reset(self) -> None:
         # Rebound, not cleared, since a poll may be reading them on its own thread.
         self.last_cycles = {}
+        self._alive = {}
         self._window = deque(maxlen=USAGE_WINDOW_MAX)
 
     def walk(self, session: Session, addresses: dict[str, list[int]]) -> dict[str, ThreadInfo]:
@@ -665,23 +701,39 @@ class Threads(Group):
                 is_cpu_coherent=is_coherent if has_usage else None,
             )
             meta = data.get("meta") or {}
-            final.append(
-                ThreadInfo(
-                    address=data["info"].address,
-                    stack_start=data["info"].stack_start,
-                    stack_size=data["info"].stack_size,
-                    name=data["info"].name,
-                    runtime=runtime,
-                    priority=meta.get("priority"),
-                    state=meta.get("state"),
-                    user_options=meta.get("user_options"),
-                    entry_point=meta.get("entry_point"),
-                    entry_symbol=meta.get("entry_symbol"),
-                    entry_site=meta.get("entry_site"),
-                    is_idle=data["info"].address in self.idle_addresses,
-                )
+            info = ThreadInfo(
+                address=data["info"].address,
+                stack_start=data["info"].stack_start,
+                stack_size=data["info"].stack_size,
+                name=data["info"].name,
+                runtime=runtime,
+                priority=meta.get("priority"),
+                state=meta.get("state"),
+                user_options=meta.get("user_options"),
+                entry_point=meta.get("entry_point"),
+                entry_symbol=meta.get("entry_symbol"),
+                entry_site=meta.get("entry_site"),
+                is_idle=data["info"].address in self.idle_addresses,
             )
+            if (info.state or 0) & _THREAD_DEAD:
+                info = self._dead(info)
+            else:
+                self._alive[info.address] = info
+            final.append(info)
         return final
+
+    def _dead(self, info: ThreadInfo) -> ThreadInfo:
+        """``info`` of a thread that ended, as it was last read alive, its shares 0."""
+        frozen_info = self._alive.get(info.address, info)
+        runtime = frozen_info.runtime
+        if runtime is not None:
+            runtime = replace(
+                runtime,
+                cpu=None if runtime.cpu is None else 0.0,
+                cpu_normalized=None if runtime.cpu_normalized is None else 0.0,
+                is_active=False,
+            )
+        return replace(frozen_info, runtime=runtime, state=info.state, is_dead=True)
 
 
 def _signed_priority(raw: int) -> int:

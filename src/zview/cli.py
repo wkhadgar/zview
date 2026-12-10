@@ -333,7 +333,7 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error(f"{args.cmd}: --usage-window must be from 1 to {USAGE_WINDOW_MAX}.")
 
     if args.cmd == "dump":
-        if args.input and (args.runner or args.runner_target):
+        if args.input and {"runner", "runner_target"} & getattr(args, "given", set()):
             parser.error("dump: --input is mutually exclusive with --runner/--runner-target.")
         if args.frame < 1:
             parser.error("dump: --frame must be >= 1.")
