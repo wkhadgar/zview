@@ -6,7 +6,7 @@ manifest:
   projects:
     - name: zview-gui
       remote: zano-systems
-      revision: v0.5.2
+      revision: v0.6.0
       path: modules/tools/zview-gui
       groups: [zview-plugins]
       west-commands: scripts/west-commands.yml
