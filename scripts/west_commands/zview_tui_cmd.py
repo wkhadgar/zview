@@ -10,6 +10,7 @@ sys.path.insert(0, str(_zview_base / "src"))
 
 from zview import cli  # noqa: E402
 from zview.logging_setup import configure as configure_logging  # noqa: E402
+from zview.profile import ProfileError  # noqa: E402
 from zview.runner_config import BuildDirError  # noqa: E402
 
 
@@ -55,7 +56,7 @@ class ZViewCommand(WestCommand):
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
         sub = parser.add_subparsers(dest="cmd", metavar="COMMAND")
-        cli.register_commands(sub, subcommand_epilogs=_build_subcommand_epilogs())
+        self.commands = cli.register_commands(sub, subcommand_epilogs=_build_subcommand_epilogs())
         parser.set_defaults(
             cmd="live",
             elf_file=None,
@@ -67,12 +68,18 @@ class ZViewCommand(WestCommand):
             period=0.10,
             usage_window=1,
             match="*",
+            profile=None,
         )
         return parser
 
     def do_run(self, args, unknown):
         del unknown
         configure_logging()
+
+        try:
+            cli.apply_profile(args, self.commands)
+        except ProfileError as e:
+            self.die(str(e))
 
         if cli.needs_build_dir(args) and args.build_dir is None:
             args.build_dir = self._find_build_dir(args)
