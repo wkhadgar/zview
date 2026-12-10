@@ -78,10 +78,11 @@ class ThreadInfo:
     user_options: int | None = None
     entry_point: int | None = None
     entry_symbol: str | None = None
-    # ``(path, line)`` where the entry function is defined, if the ELF knows.
     entry_site: tuple[str, int] | None = None
     # The idle thread of a CPU.
     is_idle: bool = False
+    # Ended by return or abort, its other fields as last read alive.
+    is_dead: bool = False
 
 
 @dataclass(frozen=True)

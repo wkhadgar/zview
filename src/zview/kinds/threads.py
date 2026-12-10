@@ -55,11 +55,20 @@ class Threads(Kind):
             "The source path and line its entry function is defined at, if the ELF knows."
         ),
         "is_idle": FieldDoc("The idle thread of a CPU. zview lists it nowhere."),
+        "is_dead": FieldDoc(
+            "It ended, by returning from its entry function or by an abort, a fatal error's "
+            "included. Its other fields are as last read alive, its shares 0."
+        ),
     }
 
     def state(self, info: ThreadInfo) -> State | None:
-        """Its CPU share, busy when it ran in the last frame, on a build that counts usage."""
+        """
+        Dead, or its CPU share, busy when it ran in the last frame, on a build
+        that counts usage.
+        """
         runtime = info.runtime
+        if info.is_dead:
+            return State(0.0, "dead", level())
         if runtime is None or runtime.cpu_normalized is None:
             return None
         text = "running" if runtime.is_active else "waiting"
@@ -73,4 +82,5 @@ class Threads(Kind):
         watermark = getattr(info.runtime, "stack_watermark", None)
         watermark = "-" if watermark is None else watermark
         size = "-" if info.stack_size is None else info.stack_size
-        return f"thread {info.name:30s} stack={size:>6}  watermark={watermark}"
+        dead = " dead" if info.is_dead else ""
+        return f"thread {info.name:30s} stack={size:>6}  watermark={watermark}{dead}"

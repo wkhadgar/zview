@@ -104,6 +104,7 @@ def test_active_features_lists_only_what_is_polled():
         "distinct_names",
         "thread_usage_alone",
         "single_usage_pass",
+        "dead_threads",
         "heaps",
         "heap_waiters",
         "semaphores",
@@ -130,6 +131,7 @@ def test_threads_are_always_a_feature():
         "distinct_names",
         "thread_usage_alone",
         "single_usage_pass",
+        "dead_threads",
     )
 
 

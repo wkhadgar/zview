@@ -748,6 +748,7 @@ def test_the_entry_pointer_is_read_once_per_thread(elf_path):
 def test_a_rediscovered_thread_list_reads_the_entry_again(elf_path):
     """The address can belong to another thread after the list is walked again."""
     scraper, reads = _meta_scraper(elf_path)
+    scraper.parts.discard("dead_threads")
     thread = ThreadInfo(address=0x2000, stack_start=0, stack_size=0, name="t", runtime=None)
     group = scraper.groups["threads"]
 
