@@ -19,6 +19,16 @@ FILE_NAME = "zview.toml"
 # The options that take a path, read relative to the file's own directory.
 PATH_OPTIONS = frozenset({"elf_file", "build_dir", "output", "input"})
 
+# The two sources dump reads from, a board or a recording, keyed by their picking option.
+SOURCES = {
+    "runner": frozenset({"runner", "runner_target", "frequency", "jlink_ip"}),
+    "input": frozenset({"input"}),
+}
+
+
+# The value of a bare -i or -r: that option as the profile gives it.
+FROM_PROFILE = object()
+
 
 class ProfileError(ValueError):
     """A profile file that cannot be read, or a profile or option it lacks."""
@@ -74,18 +84,32 @@ def apply(
     profile: dict,
     commands: dict[str, argparse.ArgumentParser],
     base: Path,
-) -> None:
+) -> dict[str, object]:
     """
-    Set each option of ``profile`` that ``args`` was not given on the command line,
-    a relative path joined to ``base``.
+    Set each option of ``profile`` not typed on the command line, a bare -i or -r
+    counting as untyped, and a relative path joined to ``base``. Returns the options
+    left unused as the other source was picked. Raises ``ProfileError`` for an unknown
+    option, a bad value, or both sources with none picked.
     """
     actions = {action.dest: action for action in commands[args.cmd]._actions}
     known = {action.dest for parser in commands.values() for action in parser._actions}
+    given = args.given
+    typed = {dest for dest in given if getattr(args, dest) is not FROM_PROFILE}
+
+    sides = SOURCES if all(side in actions for side in SOURCES) else {}
+    picked = {side for side, dests in sides.items() if dests & given}
+    held = {
+        side: {key: value for key, value in profile.items() if key.replace("-", "_") in dests}
+        for side, dests in sides.items()
+    }
+    held = {side: options for side, options in held.items() if options}
+    unused = {key: value for side in _unused(picked, held) for key, value in held[side].items()}
+
     for key, value in profile.items():
         dest = key.replace("-", "_")
         if dest not in known:
             raise ProfileError(f"profile option '{key}': unknown option for zview")
-        elif (dest not in actions) or (dest in args.given):
+        elif (key in unused) or (dest not in actions) or (dest in typed):
             continue
 
         value = _convert(actions[dest], key, value)
@@ -93,3 +117,26 @@ def apply(
             value = str(base / Path(value).expanduser())
 
         setattr(args, dest, value)
+
+    return unused
+
+
+def as_options(options: dict) -> str:
+    """``options`` written as they would be typed: ``--key value``."""
+    return " ".join(f"--{key} {value}" for key, value in options.items())
+
+
+def _unused(picked: set[str], held: dict[str, dict]) -> set[str]:
+    """
+    The sources whose profile options go unused, from the sources the command line
+    ``picked`` and the options the profile ``held`` for each. Raises ``ProfileError``
+    when the profile holds both and nothing picks one.
+    """
+    if not picked and held.keys() == SOURCES.keys():
+        probe, recording = map(as_options, held.values())
+        raise ProfileError(
+            f"the profile gives a probe, {probe}, and a recording, {recording}: "
+            "type -i or -r to pick one"
+        )
+
+    return held.keys() - picked if picked else set()

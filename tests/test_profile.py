@@ -31,7 +31,14 @@ runner-target = "rp2350"
 [profile.capped]
 duration = 30
 frames = 100
+
+[profile.both]
+runner = "pyocd"
+runner-target = "rp2350"
+input = "rec.ndjson.gz"
 """
+
+DUMP = ["dump", "-e", "zephyr.elf", "--profile", "both"]
 
 RECORD = ["record", *PROBE, "-o", "out.ndjson.gz", "--profile", "capped"]
 
@@ -60,6 +67,43 @@ def test_a_profile_path_is_read_from_the_files_directory(workspace, monkeypatch)
     args = cli._parse_args(["live", "-r", "pyocd", "-t", "rp2350", "--profile", "paths"])
 
     assert args.elf_file == str(workspace / "build" / "zephyr" / "zephyr.elf")
+
+
+def test_a_profile_giving_both_sources_makes_dump_ask_for_one(workspace, capsys):
+    with pytest.raises(SystemExit):
+        cli._parse_args(DUMP)
+    assert "-i or -r" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("typed", "source", "unused"),
+    [
+        (["-i"], ("rec.ndjson.gz", None), "--runner pyocd --runner-target rp2350"),
+        (["-i", "other.gz"], ("other.gz", None), "--runner pyocd --runner-target rp2350"),
+        (["-r"], (None, "pyocd"), "--input rec.ndjson.gz"),
+        (["-r", "jlink", "-t", "nrf"], (None, "jlink"), "--input rec.ndjson.gz"),
+    ],
+)
+def test_a_typed_source_takes_its_side_of_the_profile_and_says_what_goes_unused(
+    workspace, capsys, typed, source, unused
+):
+    args = cli._parse_args([*DUMP, *typed])
+
+    assert (args.input and Path(args.input).name, args.runner) == source
+    assert f"unused from the profile: {unused}" in capsys.readouterr().err
+
+
+def test_a_profile_alone_names_the_recording_to_replay(workspace):
+    args = cli._parse_args(["replay", "-e", "zephyr.elf", "--profile", "both"])
+
+    assert Path(args.input).name == "rec.ndjson.gz"
+
+
+def test_a_bare_source_with_no_profile_behind_it_is_refused(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        cli._parse_args(["dump", "-e", "zephyr.elf", "-i"])
+    assert "bare --input needs a profile" in capsys.readouterr().err
 
 
 def test_a_profiles_probe_is_no_conflict_for_a_replay_only_a_typed_one_is(workspace, capsys):
@@ -114,7 +158,9 @@ def test_a_profile_the_file_lacks_is_refused_with_the_ones_it_has(workspace, cap
     with pytest.raises(SystemExit):
         cli._parse_args(["live", *PROBE, "--profile", "rig"])
 
-    assert "Available profiles: [bench, typo, paths, probe, capped]." in capsys.readouterr().err
+    assert (
+        "Available profiles: [bench, typo, paths, probe, capped, both]." in capsys.readouterr().err
+    )
 
 
 def test_the_nearest_file_up_from_the_current_directory_wins(

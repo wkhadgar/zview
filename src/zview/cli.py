@@ -64,8 +64,10 @@ def _add_live_target(parser: argparse.ArgumentParser) -> None:
         "-r",
         "--runner",
         choices=AVAILABLE_RUNNERS,
+        nargs="?",
+        const=profile.FROM_PROFILE,
         default=None,
-        help="Debug runner to attach to the live target.",
+        help="Debug runner to attach to the live target. Bare: the profile's.",
     )
     parser.add_argument(
         "-t",
@@ -145,7 +147,9 @@ def apply_profile(args: argparse.Namespace, commands: dict[str, argparse.Argumen
             raise profile.ProfileError(f"--profile {args.profile}: no {profile.FILE_NAME} found.")
         return
 
-    profile.apply(args, profile.load(path, args.profile), commands, path.parent)
+    unused = profile.apply(args, profile.load(path, args.profile), commands, path.parent)
+    if unused:
+        print(f"{args.cmd}: unused from the profile: {profile.as_options(unused)}", file=sys.stderr)
 
 
 def _selection(args: argparse.Namespace) -> Selection:
@@ -214,9 +218,10 @@ def register_commands(
     p_replay.add_argument(
         "-i",
         "--input",
-        required=True,
+        nargs="?",
+        const=profile.FROM_PROFILE,
         metavar="FILE",
-        help="Recording source path (.ndjson.gz).",
+        help="Recording source path (.ndjson.gz), the profile's when bare.",
     )
     p_replay.add_argument(
         "--no-pacing",
@@ -236,8 +241,13 @@ def register_commands(
     p_dump.add_argument(
         "-i",
         "--input",
+        nargs="?",
+        const=profile.FROM_PROFILE,
         metavar="FILE",
-        help="Replay source path (.ndjson.gz). Mutually exclusive with --runner/--runner-target.",
+        help=(
+            "Replay source path (.ndjson.gz), the profile's when bare. "
+            "Mutually exclusive with --runner/--runner-target."
+        ),
     )
     p_dump.add_argument(
         "--frame",
@@ -307,6 +317,15 @@ def fill_from_build_dir(args: argparse.Namespace, warn: Callable[[str], None]) -
 
 def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Post-parse cross-flag validation. Calls ``parser.error()`` on failure."""
+    for dest, value in vars(args).items():
+        if value is profile.FROM_PROFILE:
+            parser.error(
+                f"{args.cmd}: a bare --{dest.replace('_', '-')} needs a profile that gives it."
+            )
+
+    if args.cmd == "replay" and args.input is None:
+        parser.error("replay: requires --input, typed or in a profile.")
+
     if args.elf_file is None:
         parser.error(f"{args.cmd}: requires --elf-file or --build-dir.")
 
