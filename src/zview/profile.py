@@ -27,11 +27,11 @@ SOURCES = {
 
 
 def typed_sources(args: argparse.Namespace) -> set[str]:
-    """The sources the command line picked, with a value or bare."""
+    """The sources the command line picked, with a value or left empty."""
     return {side for side, dests in SOURCES.items() if dests & args.given}
 
 
-# The value of a bare -i or -r: that option as the profile gives it.
+# The value of an -i or -r left empty: that option as the profile gives it.
 FROM_PROFILE = object()
 
 
@@ -74,12 +74,14 @@ def _convert(action: argparse.Action, key: str, value):
     try:
         if isinstance(value, str) and action.type is not None:
             value = action.type(value)
-    except (ValueError, argparse.ArgumentTypeError) as error:
-        raise ProfileError(f"profile option {key}: {error}") from error
+    except argparse.ArgumentTypeError as error:
+        raise ProfileError(f"profile option '{key}': {error}") from error
+    except ValueError as error:
+        raise ProfileError(f"profile option '{key}': '{value}' is not a valid value.") from error
 
     if action.choices is not None and value not in action.choices:
         choices = ", ".join(map(str, action.choices))
-        raise ProfileError(f"profile option {key}: '{value}' is not one of {choices}.")
+        raise ProfileError(f"profile option '{key}': '{value}' is not one of {choices}.")
 
     return value
 
@@ -91,8 +93,8 @@ def apply(
     base: Path,
 ) -> dict[str, object]:
     """
-    Set each option of ``profile`` not typed on the command line, a bare -i or -r
-    counting as untyped, and a relative path joined to ``base``. Returns the options
+    Set each option of ``profile`` not typed on the command line, an -i or -r left
+    empty counting as untyped, and a relative path joined to ``base``. Returns the options
     left unused as the other source was picked. Raises ``ProfileError`` for an unknown
     option, a bad value, or both sources with none picked.
     """

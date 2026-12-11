@@ -190,7 +190,7 @@ frequency = "10M"
 usage-window = 4
 ```
 
-Options given on the command line win, and a command skips the options it does not take. A bare `-i` or `-r` picks the recording or the probe as the profile gives it.
+Options given on the command line win, and a command skips the options it does not take. An `-i` or `-r` left empty picks the recording or the probe as the profile gives it.
 
 ### Command-specific arguments
 

@@ -73,7 +73,7 @@ def _add_live_target(parser: argparse.ArgumentParser) -> None:
         nargs="?",
         const=profile.FROM_PROFILE,
         default=None,
-        help="Debug runner to attach to the live target. Bare: the profile's.",
+        help="Debug runner to attach to the live target. If left empty, the profile's.",
     )
     parser.add_argument(
         "-t",
@@ -142,20 +142,20 @@ def _add_profile(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def apply_profile(args: argparse.Namespace, commands: dict[str, argparse.ArgumentParser]) -> None:
+def apply_profile(
+    args: argparse.Namespace, commands: dict[str, argparse.ArgumentParser]
+) -> dict[str, object]:
     """
-    Fill the options ``args`` was not given from its profile.
-    Raises ``ProfileError`` for a profile asked for that no file holds.
+    Fill the options ``args`` was not given from its profile, and return the ones
+    left unused. Raises ``ProfileError`` for a profile asked for that no file holds.
     """
     path = profile.find_file(Path.cwd())
     if path is None:
         if args.profile is not None:
             raise profile.ProfileError(f"--profile {args.profile}: no {profile.FILE_NAME} found.")
-        return
+        return {}
 
-    unused = profile.apply(args, profile.load(path, args.profile), commands, path.parent)
-    if unused:
-        print(f"{args.cmd}: unused from the profile: {profile.as_options(unused)}", file=sys.stderr)
+    return profile.apply(args, profile.load(path, args.profile), commands, path.parent)
 
 
 def _selection(args: argparse.Namespace) -> Selection:
@@ -227,7 +227,7 @@ def register_commands(
         nargs="?",
         const=profile.FROM_PROFILE,
         metavar="FILE",
-        help="Recording source path (.ndjson.gz), the profile's when bare.",
+        help="Recording source path (.ndjson.gz). If left empty, the profile's.",
     )
     p_replay.add_argument(
         "--no-pacing",
@@ -251,8 +251,8 @@ def register_commands(
         const=profile.FROM_PROFILE,
         metavar="FILE",
         help=(
-            "Replay source path (.ndjson.gz), the profile's when bare. "
-            "Mutually exclusive with --runner/--runner-target."
+            "Replay source path (.ndjson.gz). If left empty, the profile's. "
+            "Mutually exclusive with the probe options (-r, -t, --frequency, --jlink-ip)."
         ),
     )
     p_dump.add_argument(
@@ -324,13 +324,12 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
     for dest, value in vars(args).items():
         if value is profile.FROM_PROFILE:
             parser.error(
-                f"{args.cmd}: a bare --{dest.replace('_', '-')} needs a profile that gives it."
+                f"{args.cmd}: --{dest.replace('_', '-')} was left empty, and no profile gives it."
             )
 
     if len(profile.typed_sources(args)) > 1:
-        probe = ", ".join(
-            f"--{dest.replace('_', '-')}" for dest in sorted(profile.SOURCES["runner"])
-        )
+        typed = sorted(profile.SOURCES["runner"] & args.given)
+        probe = ", ".join(f"--{dest.replace('_', '-')}" for dest in typed)
         parser.error(f"{args.cmd}: --input is mutually exclusive with {probe}.")
 
     if args.cmd == "replay" and args.input is None:
@@ -408,11 +407,12 @@ def resolve(
     """
     Fill ``args`` from its profile, when ``commands`` is given, and from its build
     directory, found by ``find_build_dir`` when unset, then check it. Calls
-    ``parser.error()`` on a bad argument.
+    ``parser.error()`` on a bad argument, and names the profile options left unused.
     """
+    unused = {}
     try:
         if commands is not None:
-            apply_profile(args, commands)
+            unused = apply_profile(args, commands)
         if find_build_dir is not None and args.build_dir is None and needs_build_dir(args):
             args.build_dir = find_build_dir(args)
         if args.build_dir is not None:
@@ -421,6 +421,8 @@ def resolve(
         parser.error(str(e))
 
     validate_args(parser, args)
+    if unused:
+        print(f"{args.cmd}: unused from the profile: {profile.as_options(unused)}", file=sys.stderr)
 
 
 def _warn(message: str) -> None:

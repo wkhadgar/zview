@@ -99,11 +99,11 @@ def test_a_profile_alone_names_the_recording_to_replay(workspace):
     assert Path(args.input).name == "rec.ndjson.gz"
 
 
-def test_a_bare_source_with_no_profile_behind_it_is_refused(tmp_path, monkeypatch, capsys):
+def test_a_source_left_empty_with_no_profile_behind_it_is_refused(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit):
         cli._parse_args(["dump", "-e", "zephyr.elf", "-i"])
-    assert "bare --input needs a profile" in capsys.readouterr().err
+    assert "--input was left empty, and no profile gives it" in capsys.readouterr().err
 
 
 def test_a_profiles_probe_is_no_conflict_for_a_replay_only_a_typed_one_is(workspace, capsys):
@@ -113,6 +113,14 @@ def test_a_profiles_probe_is_no_conflict_for_a_replay_only_a_typed_one_is(worksp
     with pytest.raises(SystemExit):
         cli._parse_args([*replay, "-r", "pyocd"])
     assert "mutually exclusive" in capsys.readouterr().err
+
+
+def test_a_refused_run_names_no_unused_profile_options(workspace, capsys):
+    with pytest.raises(SystemExit):
+        cli._parse_args(["dump", "-e", "zephyr.elf", "-i", "--profile", "probe"])
+    err = capsys.readouterr().err
+    assert "--input was left empty" in err
+    assert "unused" not in err
 
 
 def test_any_typed_probe_option_beside_a_recording_is_refused(workspace, capsys):
