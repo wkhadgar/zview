@@ -4,7 +4,7 @@
 
 from unittest.mock import MagicMock
 
-from zview.backend.base import ThreadInfo
+from zview.backend.base import Location, ThreadInfo
 from zview.kernel.threads import Threads, _with_dead
 from zview.kinds import BY_KEY
 
@@ -15,7 +15,7 @@ _SESSION = MagicMock(layout=MagicMock(thread_usage=0x10, cpu_usage=0x20))
 
 
 def _polled(address: int, cycles: int, watermark: int, state: int, priority: int) -> dict:
-    info = ThreadInfo(address, 0x8000, 512, f"t{address:X}", None)
+    info = ThreadInfo(Location(address), 0x8000, 512, f"t{address:X}", None)
     return {
         "info": info,
         "usage_delta": cycles,
@@ -61,14 +61,14 @@ def test_a_reset_forgets_the_rows_read_alive():
 
 def test_discovery_adds_the_dead_static_threads_the_kernel_list_lost():
     listed = {
-        "main": ThreadInfo(0x1000, 0, 0, "main", None, state=0),
-        "worker": ThreadInfo(0x5000, 0, 0, "worker", None, state=0),
+        "main": ThreadInfo(Location(0x1000), 0, 0, "main", None, state=0),
+        "worker": ThreadInfo(Location(0x5000), 0, 0, "worker", None, state=0),
     }
     static = {
-        "main": ThreadInfo(0x1000, 0, 0, "main", None, state=0),
-        "sleeper": ThreadInfo(_OTHER, 0, 0, "sleeper", None, state=0),
-        "worker": ThreadInfo(_WORKER, 0, 0, "worker", None, state=_DEAD),
-        "loader": ThreadInfo(0x4000, 0, 0, "loader", None, state=_DEAD),
+        "main": ThreadInfo(Location(0x1000), 0, 0, "main", None, state=0),
+        "sleeper": ThreadInfo(Location(_OTHER), 0, 0, "sleeper", None, state=0),
+        "worker": ThreadInfo(Location(_WORKER), 0, 0, "worker", None, state=_DEAD),
+        "loader": ThreadInfo(Location(0x4000), 0, 0, "loader", None, state=_DEAD),
     }
 
     threads = _with_dead(listed, static, max_threads=4)
@@ -83,7 +83,7 @@ def test_discovery_adds_the_dead_static_threads_the_kernel_list_lost():
 
 
 def test_a_dead_thread_reads_dead_at_a_glance_and_in_its_dump():
-    info = ThreadInfo(_WORKER, 0x8000, 512, "worker", None, state=_DEAD, is_dead=True)
+    info = ThreadInfo(Location(_WORKER), 0x8000, 512, "worker", None, state=_DEAD, is_dead=True)
 
     assert BY_KEY["threads"].state(info).text == "dead"
     assert BY_KEY["threads"].dump(info).endswith(" dead")

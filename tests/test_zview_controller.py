@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from zview.backend.base import HeapInfo, SemaphoreInfo, ThreadInfo, WorkqInfo
+from zview.backend.base import HeapInfo, Location, SemaphoreInfo, ThreadInfo, WorkqInfo
 from zview.backend.image import ImageMismatch
 from zview.frames import Fatal, Frame, Notice, ReplayEnd
 from zview.frontend.tui.views.base import SpecialCode, ZViewState
@@ -62,10 +62,18 @@ def test_process_data_error_sets_error_status_without_state_change(app):
     assert app.state is ZViewState.THREAD_LIST_VIEW
 
 
+def _main_thread() -> ThreadInfo:
+    return ThreadInfo(
+        location=Location(0x1000), stack_start=0, stack_size=512, name="main", runtime=None
+    )
+
+
 def test_process_data_running_status_increments_with_threads_payload(app):
     """A normal frame: status reads ``Running...``, threads payload is captured."""
     threads = [
-        ThreadInfo(address=0x1000, stack_start=0, stack_size=512, name="main", runtime=None),
+        ThreadInfo(
+            location=Location(0x1000), stack_start=0, stack_size=512, name="main", runtime=None
+        ),
     ]
     _feed(app, Frame({"threads": threads}))
     assert app.status_message.startswith("Running")
@@ -75,7 +83,9 @@ def test_process_data_running_status_increments_with_threads_payload(app):
 
 def test_a_frame_with_work_queues_records_their_backlog(app):
     """A frame without the group keeps the last list and adds no sample."""
-    workq = WorkqInfo(name="bench_workq", address=0x6000, flags=0b11, pending=("trail_work",))
+    workq = WorkqInfo(
+        name="bench_workq", location=Location(0x6000), flags=0b11, pending=("trail_work",)
+    )
 
     _feed(app, Frame({"threads": [], "workqs": [workq]}))
     _feed(app, Frame({"threads": []}))
@@ -86,9 +96,9 @@ def test_a_frame_with_work_queues_records_their_backlog(app):
 
 def test_process_data_strips_every_idle_thread(app):
     """An SMP build idles on each CPU, and none of its idle threads is listed."""
-    main = ThreadInfo(address=0x1000, stack_start=0, stack_size=512, name="main", runtime=None)
-    idle_00 = ThreadInfo(0xDEAD, 0, 128, "idle 00", None, is_idle=True)
-    idle_01 = ThreadInfo(0xBEEF, 0, 128, "idle 01", None, is_idle=True)
+    main = _main_thread()
+    idle_00 = ThreadInfo(Location(0xDEAD), 0, 128, "idle 00", None, is_idle=True)
+    idle_01 = ThreadInfo(Location(0xBEEF), 0, 128, "idle 01", None, is_idle=True)
 
     _feed(app, Frame({"threads": [main, idle_00, idle_01]}))
 
@@ -102,7 +112,7 @@ def test_a_thread_detail_scans_only_the_detailed_threads_stack(app):
         ZViewState.THREAD_DETAIL_VIEW: ThreadDetailView(app, MagicMock()),
     }
     app.detailing_thread = "main[0]"
-    app.frames.add(Frame({"threads": [ThreadInfo(0x1000, 0, 512, "main[0]", None)]}))
+    app.frames.add(Frame({"threads": [ThreadInfo(Location(0x1000), 0, 512, "main[0]", None)]}))
     app.core.scraper.is_live = True
 
     app.transition_to(ZViewState.THREAD_DETAIL_VIEW)
@@ -114,7 +124,7 @@ def test_a_thread_detail_scans_only_the_detailed_threads_stack(app):
 
 def test_a_line_excluding_the_detailed_thread_goes_back_to_the_list(app):
     """The detail would otherwise go on reading a thread the patterns leave out."""
-    app.frames.add(Frame({"threads": [ThreadInfo(1, 0, 512, "worker", None)]}))
+    app.frames.add(Frame({"threads": [ThreadInfo(Location(1), 0, 512, "worker", None)]}))
     app.core.scraper.is_live = True
     app.detailing_thread = "worker"
     app.transition_to(ZViewState.THREAD_DETAIL_VIEW)
@@ -128,7 +138,7 @@ def test_a_line_excluding_the_detailed_thread_goes_back_to_the_list(app):
 def test_process_data_heaps_payload_captured(app):
     heap = HeapInfo(
         name="my_heap",
-        address=0x4000,
+        location=Location(0x4000),
         free_bytes=100,
         allocated_bytes=50,
         max_allocated_bytes=80,
@@ -141,7 +151,7 @@ def test_process_data_heaps_payload_captured(app):
 
 def test_process_data_empty_payload_does_not_clear_existing(app):
     """A no-op frame must not erase last-known data."""
-    main = ThreadInfo(address=0x1000, stack_start=0, stack_size=512, name="main", runtime=None)
+    main = _main_thread()
     app.frames.add(Frame({"threads": [main]}))
     _feed(app, Frame({}))
     assert listed_threads(app) == [main]
@@ -176,8 +186,8 @@ def test_process_data_stores_kernel_objects(app):
     """Semaphore and mutex frames land on the controller."""
     from zview.backend.base import MutexInfo, SemaphoreInfo
 
-    sem = SemaphoreInfo(name="data_ready", address=0x2000, count=1, limit=4, waiters=())
-    mutex = MutexInfo(name="spi_bus", address=0x3000, lock_count=0, owner_address=0)
+    sem = SemaphoreInfo(name="data_ready", location=Location(0x2000), count=1, limit=4, waiters=())
+    mutex = MutexInfo(name="spi_bus", location=Location(0x3000), lock_count=0, owner_address=0)
 
     _feed(app, Frame({"threads": [], "semaphores": [sem], "mutexes": [mutex]}))
 
@@ -189,7 +199,7 @@ def test_process_data_without_kernel_objects_keeps_the_last_frame(app):
     """A frame without the keys leaves the last values in place."""
     from zview.backend.base import SemaphoreInfo
 
-    sem = SemaphoreInfo(name="s", address=0x2000, count=1, limit=1, waiters=())
+    sem = SemaphoreInfo(name="s", location=Location(0x2000), count=1, limit=1, waiters=())
     _feed(app, Frame({"threads": [], "semaphores": [sem]}))
 
     _feed(app, Frame({"threads": []}))
@@ -201,17 +211,17 @@ def test_contention_history_samples_once_per_frame(app):
     """Each frame appends one mark: free, held alone, or held with waiters."""
     from zview.backend.base import MutexInfo, MutexState
 
-    free = MutexInfo(name="m", address=0x3000, lock_count=0, owner_address=0, waiters=())
+    free = MutexInfo(name="m", location=Location(0x3000), lock_count=0, owner_address=0, waiters=())
     contended = MutexInfo(
         name="m",
-        address=0x3000,
+        location=Location(0x3000),
         lock_count=1,
         owner_address=0x4000,
         owner_name="t",
         waiters=("other",),
     )
     held_uncontended = MutexInfo(
-        name="m", address=0x3000, lock_count=1, owner_address=0x4000, waiters=()
+        name="m", location=Location(0x3000), lock_count=1, owner_address=0x4000, waiters=()
     )
 
     for frame_mutex in (free, contended, held_uncontended):
@@ -228,7 +238,9 @@ def test_contention_history_is_bounded(app):
     """History is capped at 256 samples per mutex."""
     from zview.backend.base import MutexInfo
 
-    mutex = MutexInfo(name="m", address=0x3000, lock_count=0, owner_address=0, waiters=())
+    mutex = MutexInfo(
+        name="m", location=Location(0x3000), lock_count=0, owner_address=0, waiters=()
+    )
     for _ in range(600):
         _feed(app, Frame({"threads": [], "mutexes": [mutex]}))
 
@@ -241,7 +253,7 @@ def reloading_app(app):
     app.core.start = MagicMock()
     app.core.stop = MagicMock()
     app.core.period = 0.1
-    app.frames.add(Frame({"semaphores": [SemaphoreInfo("s", 0x10, 1, 4, ())]}))
+    app.frames.add(Frame({"semaphores": [SemaphoreInfo("s", Location(0x10), 1, 4, ())]}))
     app.core.scraper.is_live = True
     app.core.scraper.absent_features.return_value = ()
     app.draw_frame = MagicMock()
@@ -280,7 +292,9 @@ def test_a_replayed_row_hidden_or_muted_shows_again_after_the_replay_ends(app):
     app.core.scraper.is_live = False
 
     def frame(size: int) -> Frame:
-        return Frame({"threads": [ThreadInfo(a, 0, size, n, None) for a, n in enumerate("abc", 1)]})
+        return Frame(
+            {"threads": [ThreadInfo(Location(a), 0, size, n, None) for a, n in enumerate("abc", 1)]}
+        )
 
     _feed(app, frame(512))
     app.toggle_mute("threads", "c")
@@ -325,8 +339,8 @@ def test_a_muted_row_stays_as_last_read_and_only_where_the_patterns_read(app):
 
     def frame(count: int) -> Frame:
         gate, slots = (
-            SemaphoreInfo("gate", 0x10, count, 4, ()),
-            SemaphoreInfo("slots", 0x20, count, 4, ()),
+            SemaphoreInfo("gate", Location(0x10), count, 4, ()),
+            SemaphoreInfo("slots", Location(0x20), count, 4, ()),
         )
         return Frame({"semaphores": [gate, slots]})
 
@@ -344,7 +358,7 @@ def test_a_muted_object_opens_on_its_last_read(app):
     from zview.frontend.tui.views.base import ZViewTUIAttributes
     from zview.frontend.tui.views.semaphore_detail import SemaphoreDetailView
 
-    sem = SemaphoreInfo("gate", 0x10, 1, 4, ())
+    sem = SemaphoreInfo("gate", Location(0x10), 1, 4, ())
     _open_objects(app)
     _feed(app, Frame({"semaphores": [sem]}))
     app.toggle_mute("semaphores", "gate")
@@ -364,7 +378,7 @@ def test_a_muted_threads_detail_reads_it_again_once_it_opens(app):
         ZViewState.THREAD_LIST_VIEW: ThreadListView(app, theme),
         ZViewState.THREAD_DETAIL_VIEW: ThreadDetailView(app, theme),
     }
-    app.frames.add(Frame({"threads": [ThreadInfo(1, 0, 512, "worker", None)]}))
+    app.frames.add(Frame({"threads": [ThreadInfo(Location(1), 0, 512, "worker", None)]}))
     app.toggle_mute("threads", "worker")
     app.toggle_mute("threads", "gone")
 

@@ -204,14 +204,13 @@ class Heaps(Group):
             total = allocated + free
             heaps[label] = HeapInfo(
                 label,
-                heap_struct,
+                session.elf.object_location(heap_struct),
                 free,
                 allocated,
                 max_allocated,
                 (allocated / total * 100) if total > 0 else 0.0,
                 chunks,
                 waiters,
-                session.elf.decl_site(heap_struct),
             )
 
         return heaps

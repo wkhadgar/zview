@@ -10,6 +10,7 @@ import pytest
 
 from zview.backend.base import (
     AbstractScraper,
+    Location,
     ProbeConnectFailure,
     ProbeReadError,
     ProbeReadMalformed,
@@ -90,7 +91,9 @@ _MAIN, _IDLE, _WORKER = 0x1000, 0x2000, 0x3000
 
 
 def _thread(address: int, name: str) -> ThreadInfo:
-    return ThreadInfo(address=address, stack_start=0x0, stack_size=1000, name=name, runtime=None)
+    return ThreadInfo(
+        location=Location(address), stack_start=0x0, stack_size=1000, name=name, runtime=None
+    )
 
 
 def _seed(scraper: ZScraper, threads, idle=(_IDLE,)) -> Threads:
@@ -285,7 +288,15 @@ def _make_strike_scraper(elf_path):
     scraper._layout = dc_replace(scraper._layout, thread_usage=None)
     _seed(
         scraper,
-        [ThreadInfo(address=0x1000, stack_start=0x0, stack_size=1000, name="t1", runtime=None)],
+        [
+            ThreadInfo(
+                location=Location(0x1000),
+                stack_start=0x0,
+                stack_size=1000,
+                name="t1",
+                runtime=None,
+            )
+        ],
         idle=(0x9999,),
     )
     return scraper, mock
@@ -638,7 +649,11 @@ def test_bursts_read_after_the_frame_began_still_share_out_to_100(elf_path):
 def _one_thread(scraper: ZScraper, stack_start=0x1000, stack_size=512) -> ThreadInfo:
     """Poll and finalize one frame of a single thread."""
     thread = ThreadInfo(
-        address=0x2000, stack_start=stack_start, stack_size=stack_size, name="t", runtime=None
+        location=Location(0x2000),
+        stack_start=stack_start,
+        stack_size=stack_size,
+        name="t",
+        runtime=None,
     )
     return _seed(scraper, [thread]).walk(scraper._session(), {"t": [0x2000]})["t"]
 
@@ -711,10 +726,16 @@ def _meta_scraper(elf_path) -> tuple[ZScraper, list[tuple[str, int, int]]]:
     return scraper, reads
 
 
+def _bare_thread() -> ThreadInfo:
+    return ThreadInfo(
+        location=Location(0x2000), stack_start=0, stack_size=0, name="t", runtime=None
+    )
+
+
 def test_thread_metadata_bytes_come_in_one_read(elf_path):
     """``user_options``, ``prio`` and ``state`` sit within one span of the struct."""
     scraper, reads = _meta_scraper(elf_path)
-    thread = ThreadInfo(address=0x2000, stack_start=0, stack_size=0, name="t", runtime=None)
+    thread = _bare_thread()
 
     meta = scraper.groups["threads"]._read_meta(scraper._session(), thread)
 
@@ -725,7 +746,7 @@ def test_thread_metadata_bytes_come_in_one_read(elf_path):
 def test_user_options_is_read_at_its_width(elf_path):
     """user_options is a uint16_t from v4.4.0, and K_SSE_REGS is its bit 15."""
     scraper, _ = _meta_scraper(elf_path)
-    thread = ThreadInfo(address=0x2000, stack_start=0, stack_size=0, name="t", runtime=None)
+    thread = _bare_thread()
     with patch("zview.kernel.threads.walk_thread_list", return_value={"t": thread}):
         scraper.discover()
     scraper._m_scraper.read8 = lambda at, amount=1: [0x01, 0x80, 0xFF, 0x00, 0x02][:amount]
@@ -737,7 +758,7 @@ def test_user_options_is_read_at_its_width(elf_path):
 
 def test_the_entry_pointer_is_read_once_per_thread(elf_path):
     scraper, reads = _meta_scraper(elf_path)
-    thread = ThreadInfo(address=0x2000, stack_start=0, stack_size=0, name="t", runtime=None)
+    thread = _bare_thread()
 
     for _ in range(4):
         scraper.groups["threads"]._read_meta(scraper._session(), thread)
@@ -749,7 +770,7 @@ def test_a_rediscovered_thread_list_reads_the_entry_again(elf_path):
     """The address can belong to another thread after the list is walked again."""
     scraper, reads = _meta_scraper(elf_path)
     scraper.parts.discard("dead_threads")
-    thread = ThreadInfo(address=0x2000, stack_start=0, stack_size=0, name="t", runtime=None)
+    thread = _bare_thread()
     group = scraper.groups["threads"]
 
     group._read_meta(scraper._session(), thread)
@@ -763,7 +784,7 @@ def test_a_rediscovered_thread_list_reads_the_entry_again(elf_path):
 def test_a_legacy_recording_reads_each_metadata_field_apiece(elf_path):
     scraper, reads = _meta_scraper(elf_path)
     scraper.parts.discard("merged_thread_meta")
-    thread = ThreadInfo(address=0x2000, stack_start=0, stack_size=0, name="t", runtime=None)
+    thread = _bare_thread()
 
     for _ in range(2):
         scraper.groups["threads"]._read_meta(scraper._session(), thread)

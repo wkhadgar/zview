@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from zview.backend.base import Location
 from zview.kernel.layout import KernelLayout
 from zview.kernel.semaphores import Semaphores
 from zview.kernel.session import Session
@@ -31,6 +32,9 @@ class FakeElf:
 
     def decl_site(self, address: int) -> None:
         return None
+
+    def object_location(self, address: int) -> Location:
+        return Location(address, None, self.decl_site(address))
 
 
 # Synthetic 16-byte k_sem: wait_q (head, tail), count, limit.

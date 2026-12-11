@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from zview.backend.base import ProbeReadError
+from zview.backend.base import Location, ProbeReadError
 from zview.kernel.heaps import Heaps, walk_heap_fragmentation, walk_heap_waiters
 from zview.kernel.session import Session
 
@@ -211,7 +211,7 @@ def _heap_session(words: dict[int, int], *, wait_q: int | None, flavor: str = "s
     )
     return Session(
         FakeHeapMemory(words),
-        MagicMock(decl_site=MagicMock(return_value=None)),
+        MagicMock(object_location=MagicMock(side_effect=Location)),
         layout,
         waitq_flavor=flavor,
         parts=frozenset({"heap_waiters"}),

@@ -48,6 +48,28 @@ class ReplayError(Exception):
 
 
 @dataclass(frozen=True)
+class Location:
+    """
+    An address on the target. ``symbol`` names what is there and ``site`` is
+    its ``(path, line)``, each ``None`` while the ELF does not know.
+    """
+
+    address: int
+    symbol: str | None = None
+    site: tuple[str, int] | None = None
+
+
+class Located:
+    """A row that is somewhere on the target, keyed by its ``location``'s address."""
+
+    location: Location
+
+    @property
+    def address(self) -> int:
+        return self.location.address
+
+
+@dataclass(frozen=True)
 class ThreadRuntime:
     """Per-frame runtime state for a Zephyr thread."""
 
@@ -64,10 +86,10 @@ class ThreadRuntime:
 
 
 @dataclass(frozen=True)
-class ThreadInfo:
+class ThreadInfo(Located):
     """Static identity and stack geometry of a Zephyr thread plus its latest runtime."""
 
-    address: int
+    location: Location
     # None on a build without CONFIG_THREAD_STACK_INFO.
     stack_start: int | None
     stack_size: int | None
@@ -76,9 +98,7 @@ class ThreadInfo:
     priority: int | None = None
     state: int | None = None
     user_options: int | None = None
-    entry_point: int | None = None
-    entry_symbol: str | None = None
-    entry_site: tuple[str, int] | None = None
+    entry: Location | None = None
     # The idle thread of a CPU.
     is_idle: bool = False
     # Ended by return or abort, its other fields as last read alive.
@@ -86,11 +106,11 @@ class ThreadInfo:
 
 
 @dataclass(frozen=True)
-class HeapInfo:
+class HeapInfo(Located):
     """Snapshot of a Zephyr ``k_heap`` plus an optional chunk fragmentation map."""
 
     name: str
-    address: int
+    location: Location
     free_bytes: int
     allocated_bytes: int
     max_allocated_bytes: int
@@ -98,8 +118,6 @@ class HeapInfo:
     chunks: list[dict] | None
     # ``None``: the wait queue is not walkable, or the heap is not a ``k_heap``.
     waiters: tuple[str, ...] | None = None
-    # ``(path, line)`` where it is declared, if the ELF knows.
-    decl_site: tuple[str, int] | None = None
 
     @property
     def total_bytes(self) -> int:
@@ -118,19 +136,18 @@ class HeapInfo:
 
 
 @dataclass(frozen=True)
-class SemaphoreInfo:
+class SemaphoreInfo(Located):
     """Snapshot of a Zephyr ``k_sem``."""
 
     # K_SEM_MAX_LIMIT, the limit of a semaphore that counts without one.
     _MAX_LIMIT: ClassVar[int] = 0xFFFF_FFFF
 
     name: str
-    address: int
+    location: Location
     count: int
     limit: int
     # ``None``: the wait queue layout is not walkable. ``()``: nobody waiting.
     waiters: tuple[str, ...] | None = None
-    decl_site: tuple[str, int] | None = None
 
     @property
     def is_initialized(self) -> bool:
@@ -150,18 +167,17 @@ class SemaphoreInfo:
 
 
 @dataclass(frozen=True)
-class MsgqInfo:
+class MsgqInfo(Located):
     """Snapshot of a Zephyr ``k_msgq``."""
 
     name: str
-    address: int
+    location: Location
     used_msgs: int
     max_msgs: int
     msg_size: int
     # A ``k_msgq`` has one wait queue for both directions: senders queue on a
     # full one, receivers on an empty one.
     waiters: tuple[str, ...] | None = None
-    decl_site: tuple[str, int] | None = None
 
     @property
     def fill_percent(self) -> float:
@@ -173,11 +189,11 @@ class MsgqInfo:
 
 
 @dataclass(frozen=True)
-class MemSlabInfo:
+class MemSlabInfo(Located):
     """Snapshot of a Zephyr ``k_mem_slab``."""
 
     name: str
-    address: int
+    location: Location
     num_blocks: int
     block_size: int
     num_used: int
@@ -185,7 +201,6 @@ class MemSlabInfo:
     # high-water mark, so it holds its peak between reads.
     max_used: int | None = None
     waiters: tuple[str, ...] | None = None
-    decl_site: tuple[str, int] | None = None
 
     @property
     def fill_percent(self) -> float:
@@ -208,7 +223,7 @@ class MemSlabInfo:
 
 
 @dataclass(frozen=True)
-class WorkqInfo:
+class WorkqInfo(Located):
     """Snapshot of a Zephyr ``k_work_q``."""
 
     _STARTED: ClassVar[int] = 1 << 0
@@ -217,14 +232,13 @@ class WorkqInfo:
     _PLUGGED: ClassVar[int] = 1 << 3
 
     name: str
-    address: int
+    location: Location
     flags: int
     # The item being run has left the list.
     pending: tuple[str, ...] = ()
     is_pending_truncated: bool = False
     thread_name: str | None = None
     waiters: tuple[str, ...] | None = None
-    decl_site: tuple[str, int] | None = None
 
     @property
     def depth(self) -> int:
@@ -271,17 +285,16 @@ class MutexState(enum.IntEnum):
 
 
 @dataclass(frozen=True)
-class MutexInfo:
+class MutexInfo(Located):
     """Snapshot of a Zephyr ``k_mutex``."""
 
     name: str
-    address: int
+    location: Location
     lock_count: int
     owner_address: int
     # ``None`` when the mutex is free or the owner is not in the thread table.
     owner_name: str | None = None
     waiters: tuple[str, ...] | None = None
-    decl_site: tuple[str, int] | None = None
 
     @property
     def is_locked(self) -> bool:
@@ -297,22 +310,18 @@ class MutexInfo:
 
 
 @dataclass(frozen=True)
-class TimerInfo:
+class TimerInfo(Located):
     """Snapshot of a Zephyr ``k_timer``."""
 
     name: str
-    address: int
+    location: Location
     is_running: bool
     period_ticks: int
     status: int
-    expiry_fn: int | None
-    expiry_fn_symbol: str | None
-    stop_fn: int | None
-    stop_fn_symbol: str | None
+    # ``None`` for a NULL function pointer.
+    expiry_fn: Location | None
+    stop_fn: Location | None
     waiters: tuple[str, ...] | None = None
-    decl_site: tuple[str, int] | None = None
-    expiry_fn_site: tuple[str, int] | None = None
-    stop_fn_site: tuple[str, int] | None = None
 
     @property
     def is_oneshot(self) -> bool:

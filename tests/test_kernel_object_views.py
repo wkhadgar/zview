@@ -12,6 +12,7 @@ import pytest
 
 from zview.backend.base import (
     HeapInfo,
+    Location,
     MemSlabInfo,
     MsgqInfo,
     MutexInfo,
@@ -63,14 +64,18 @@ def controller(app: ZView) -> ZView:
     _put(
         c,
         semaphores=[
-            SemaphoreInfo(name="data_ready", address=0x2000, count=0, limit=4, waiters=("sensor",)),
-            SemaphoreInfo(name="conn_pool", address=0x2100, count=3, limit=4, waiters=()),
+            SemaphoreInfo(
+                name="data_ready", location=Location(0x2000), count=0, limit=4, waiters=("sensor",)
+            ),
+            SemaphoreInfo(
+                name="conn_pool", location=Location(0x2100), count=3, limit=4, waiters=()
+            ),
         ],
         mutexes=[
-            MutexInfo(name="uart_mutex", address=0x3000, lock_count=0, owner_address=0),
+            MutexInfo(name="uart_mutex", location=Location(0x3000), lock_count=0, owner_address=0),
             MutexInfo(
                 name="spi_bus",
-                address=0x3100,
+                location=Location(0x3100),
                 lock_count=1,
                 owner_address=0x4000,
                 owner_name="spi_task",
@@ -80,7 +85,7 @@ def controller(app: ZView) -> ZView:
         msgqs=[
             MsgqInfo(
                 name="sensor_q",
-                address=0x4000,
+                location=Location(0x4000),
                 used_msgs=2,
                 max_msgs=8,
                 msg_size=16,
@@ -90,7 +95,7 @@ def controller(app: ZView) -> ZView:
         mem_slabs=[
             MemSlabInfo(
                 name="frame_slab",
-                address=0x5000,
+                location=Location(0x5000),
                 num_blocks=16,
                 block_size=256,
                 num_used=6,
@@ -136,9 +141,9 @@ def test_semaphore_row_renders_count_and_waiters(controller, theme):
 
 def test_semaphore_row_bar_tracks_the_count(controller, theme):
     view = KernelObjectListView(controller, theme)
-    full = SemaphoreInfo(name="s", address=0x1, count=4, limit=4, waiters=())
-    half = SemaphoreInfo(name="s", address=0x1, count=2, limit=4, waiters=())
-    empty = SemaphoreInfo(name="s", address=0x1, count=0, limit=4, waiters=())
+    full = SemaphoreInfo(name="s", location=Location(0x1), count=4, limit=4, waiters=())
+    half = SemaphoreInfo(name="s", location=Location(0x1), count=2, limit=4, waiters=())
+    empty = SemaphoreInfo(name="s", location=Location(0x1), count=0, limit=4, waiters=())
 
     assert view._info.row_values(SEMAPHORE, full)[0] == 100.0
     assert view._info.row_values(SEMAPHORE, half)[0] == 50.0
@@ -148,7 +153,7 @@ def test_semaphore_row_bar_tracks_the_count(controller, theme):
 def test_a_semaphore_before_its_init_reads_as_not_initialized(controller, theme):
     """``k_sem_init`` refuses a zero limit, so a zero one is a struct still unset."""
     view = KernelObjectListView(controller, theme)
-    sem = SemaphoreInfo(name="s", address=0x1, count=0, limit=0, waiters=())
+    sem = SemaphoreInfo(name="s", location=Location(0x1), count=0, limit=0, waiters=())
 
     assert view._info.row_values(SEMAPHORE, sem)[:2] == (0.0, "NOT INITIALIZED")
 
@@ -156,7 +161,7 @@ def test_a_semaphore_before_its_init_reads_as_not_initialized(controller, theme)
 def test_a_semaphore_without_a_limit_shows_its_count_on_an_empty_bar(controller, theme):
     """K_SEM_MAX_LIMIT is UINT_MAX, so a share of it is always about zero."""
     view = KernelObjectListView(controller, theme)
-    sem = SemaphoreInfo(name="s", address=0x1, count=14, limit=0xFFFF_FFFF, waiters=())
+    sem = SemaphoreInfo(name="s", location=Location(0x1), count=14, limit=0xFFFF_FFFF, waiters=())
 
     assert view._info.row_values(SEMAPHORE, sem)[:2] == (0.0, "14 / unlimited")
 
@@ -164,8 +169,8 @@ def test_a_semaphore_without_a_limit_shows_its_count_on_an_empty_bar(controller,
 def test_unknown_waiters_render_as_a_question_mark(controller, theme):
     """``waiters=None`` renders as ``?``, an empty queue as ``-``."""
     view = KernelObjectListView(controller, theme)
-    unknown = SemaphoreInfo(name="s", address=0x1, count=1, limit=1, waiters=None)
-    empty = SemaphoreInfo(name="s", address=0x1, count=1, limit=1, waiters=())
+    unknown = SemaphoreInfo(name="s", location=Location(0x1), count=1, limit=1, waiters=None)
+    empty = SemaphoreInfo(name="s", location=Location(0x1), count=1, limit=1, waiters=())
 
     assert view._info.row_values(SEMAPHORE, unknown)[2] == "?"
     assert view._info.row_values(SEMAPHORE, empty)[2] == "-"
@@ -187,7 +192,7 @@ def test_free_mutex_row(controller, theme):
 
 def test_free_mutex_with_an_empty_queue(controller, theme):
     view = KernelObjectListView(controller, theme)
-    mutex = MutexInfo(name="m", address=0x1, lock_count=0, owner_address=0, waiters=())
+    mutex = MutexInfo(name="m", location=Location(0x1), lock_count=0, owner_address=0, waiters=())
 
     assert view._info.row_values(MUTEX, mutex)[2] == "-"
 
@@ -205,14 +210,16 @@ def test_contended_mutex_row_names_the_owner(controller, theme):
 
 def test_locked_mutex_with_unknown_owner_shows_the_address(controller, theme):
     view = KernelObjectListView(controller, theme)
-    mutex = MutexInfo(name="m", address=0x1, lock_count=1, owner_address=0x4000, waiters=())
+    mutex = MutexInfo(
+        name="m", location=Location(0x1), lock_count=1, owner_address=0x4000, waiters=()
+    )
 
     assert "0x4000" in view._info.row_values(MUTEX, mutex)[1]
 
 
 def test_a_busy_work_queue_fills_its_bar_and_counts_its_backlog(controller, distinct_theme):
     view = KernelObjectListView(controller, distinct_theme)
-    busy = WorkqInfo(name="q", address=0x1, flags=0b11, pending=("a", "b"), waiters=())
+    busy = WorkqInfo(name="q", location=Location(0x1), flags=0b11, pending=("a", "b"), waiters=())
 
     fill, label, waiters, attr = view._info.row_values(WORKQ, busy)
 
@@ -222,7 +229,7 @@ def test_a_busy_work_queue_fills_its_bar_and_counts_its_backlog(controller, dist
 
 def test_an_idle_work_queue_is_empty_and_plain(controller, distinct_theme):
     view = KernelObjectListView(controller, distinct_theme)
-    idle = WorkqInfo(name="q", address=0x1, flags=0b01, waiters=())
+    idle = WorkqInfo(name="q", location=Location(0x1), flags=0b01, waiters=())
 
     assert view._info.row_values(WORKQ, idle) == (0.0, "IDLE", "-", 0)
 
@@ -230,9 +237,9 @@ def test_an_idle_work_queue_is_empty_and_plain(controller, distinct_theme):
 def test_a_work_queue_names_the_states_its_bar_cannot(controller, distinct_theme):
     """A queue never started, and a walk cut short, say so in the label."""
     view = KernelObjectListView(controller, distinct_theme)
-    unstarted = WorkqInfo(name="q", address=0x1, flags=0)
+    unstarted = WorkqInfo(name="q", location=Location(0x1), flags=0)
     cut = WorkqInfo(
-        name="q", address=0x1, flags=0b11, pending=("a",) * 16, is_pending_truncated=True
+        name="q", location=Location(0x1), flags=0b11, pending=("a",) * 16, is_pending_truncated=True
     )
 
     assert view._info.row_values(WORKQ, unstarted)[1] == "NOT STARTED"
@@ -242,7 +249,7 @@ def test_a_work_queue_names_the_states_its_bar_cannot(controller, distinct_theme
 def test_a_plugged_work_queue_is_red(controller, distinct_theme):
     """Plugged, it refuses new submissions, the queue's version of full."""
     view = KernelObjectListView(controller, distinct_theme)
-    plugged = WorkqInfo(name="q", address=0x1, flags=0b1101, waiters=("drainer",))
+    plugged = WorkqInfo(name="q", location=Location(0x1), flags=0b1101, waiters=("drainer",))
 
     assert view._info.row_values(WORKQ, plugged)[3] == view._info._contended_attr
 
@@ -250,7 +257,7 @@ def test_a_plugged_work_queue_is_red(controller, distinct_theme):
 def test_a_draining_work_queue_is_red_too(controller, distinct_theme):
     """While a drain runs, submissions from other threads are refused."""
     view = KernelObjectListView(controller, distinct_theme)
-    draining = WorkqInfo(name="q", address=0x1, flags=0b0101, waiters=("drainer",))
+    draining = WorkqInfo(name="q", location=Location(0x1), flags=0b0101, waiters=("drainer",))
 
     assert view._info.row_values(WORKQ, draining)[3] == view._info._contended_attr
 
@@ -259,9 +266,11 @@ def test_work_queues_turning_work_away_are_counted_as_refusing(controller, theme
     _put(
         controller,
         workqs=[
-            WorkqInfo(name="plugged", address=0x7000, flags=0b1001, waiters=()),
-            WorkqInfo(name="draining", address=0x7100, flags=0b0101, waiters=("drainer",)),
-            WorkqInfo(name="idle", address=0x7200, flags=0b0001, waiters=()),
+            WorkqInfo(name="plugged", location=Location(0x7000), flags=0b1001, waiters=()),
+            WorkqInfo(
+                name="draining", location=Location(0x7100), flags=0b0101, waiters=("drainer",)
+            ),
+            WorkqInfo(name="idle", location=Location(0x7200), flags=0b0001, waiters=()),
         ],
     )
     view = KernelObjectListView(controller, theme)
@@ -277,10 +286,12 @@ def test_a_busy_or_backlogged_work_queue_counts_as_pressure(controller, theme):
     _put(
         controller,
         workqs=[
-            WorkqInfo(name="busy", address=0x7000, flags=0b0011, waiters=()),
-            WorkqInfo(name="backlog", address=0x7100, flags=0b0001, pending=("a",), waiters=()),
-            WorkqInfo(name="idle", address=0x7200, flags=0b0001, waiters=()),
-            WorkqInfo(name="also_idle", address=0x7300, flags=0b0001, waiters=()),
+            WorkqInfo(name="busy", location=Location(0x7000), flags=0b0011, waiters=()),
+            WorkqInfo(
+                name="backlog", location=Location(0x7100), flags=0b0001, pending=("a",), waiters=()
+            ),
+            WorkqInfo(name="idle", location=Location(0x7200), flags=0b0001, waiters=()),
+            WorkqInfo(name="also_idle", location=Location(0x7300), flags=0b0001, waiters=()),
         ],
     )
     view = KernelObjectListView(controller, theme)
@@ -292,7 +303,7 @@ def test_a_busy_or_backlogged_work_queue_counts_as_pressure(controller, theme):
 
 
 def test_work_queues_are_listed_with_the_other_objects(controller, theme):
-    _put(controller, workqs=[WorkqInfo(name="bench_workq", address=0x7000, flags=0b01)])
+    _put(controller, workqs=[WorkqInfo(name="bench_workq", location=Location(0x7000), flags=0b01)])
     view = KernelObjectListView(controller, theme)
 
     assert (WORKQ, controller.frames.latest("workqs")[0]) in view._rows()
@@ -306,7 +317,7 @@ def test_enter_on_a_work_queue_opens_its_detail_view(controller, theme):
         mutexes=[],
         msgqs=[],
         mem_slabs=[],
-        workqs=[WorkqInfo(name="bench_workq", address=0x7000, flags=0b01)],
+        workqs=[WorkqInfo(name="bench_workq", location=Location(0x7000), flags=0b01)],
     )
     controller.detailing = None
     view = KernelObjectListView(controller, theme)
@@ -331,7 +342,12 @@ def test_a_full_queue_counts_as_contended(controller, theme):
         controller,
         msgqs=[
             MsgqInfo(
-                name="sensor_q", address=0x4000, used_msgs=8, max_msgs=8, msg_size=16, waiters=()
+                name="sensor_q",
+                location=Location(0x4000),
+                used_msgs=8,
+                max_msgs=8,
+                msg_size=16,
+                waiters=(),
             )
         ],
     )
@@ -346,7 +362,7 @@ def test_an_exhausted_slab_counts_as_contended(controller, theme):
         mem_slabs=[
             MemSlabInfo(
                 name="frame_slab",
-                address=0x5000,
+                location=Location(0x5000),
                 num_blocks=16,
                 block_size=256,
                 num_used=16,
@@ -465,7 +481,9 @@ def test_columns_size_to_their_content(controller, theme):
     long_name = "log_process_thread_semaphore_x"
     _put(
         controller,
-        mutexes=[MutexInfo(name=long_name, address=0x3000, lock_count=0, owner_address=0)],
+        mutexes=[
+            MutexInfo(name=long_name, location=Location(0x3000), lock_count=0, owner_address=0)
+        ],
     )
     view = KernelObjectListView(controller, theme)
     schema = list(KernelObjectListView.SCHEMA.values())
@@ -490,7 +508,9 @@ def test_short_names_keep_the_schema_width(controller, theme):
 def test_name_column_is_capped(controller, theme):
     _put(
         controller,
-        mutexes=[MutexInfo(name="m" * 80, address=0x3000, lock_count=0, owner_address=0)],
+        mutexes=[
+            MutexInfo(name="m" * 80, location=Location(0x3000), lock_count=0, owner_address=0)
+        ],
     )
     view = KernelObjectListView(controller, theme)
 
@@ -506,7 +526,7 @@ def test_columns_shrink_to_fit_the_minimum_terminal(controller, theme):
         mutexes=[
             MutexInfo(
                 name="a_long_mutex_name_here",
-                address=0x3000,
+                location=Location(0x3000),
                 lock_count=4,
                 owner_address=0x4000,
                 owner_name="a_long_owner_thread_name",
@@ -616,13 +636,13 @@ def _row_columns(win: _StubWin, row: int) -> list[int]:
 
 
 def _free_lock() -> MutexInfo:
-    return MutexInfo(name="bench_lock", address=0x3000, lock_count=0, owner_address=0)
+    return MutexInfo(name="bench_lock", location=Location(0x3000), lock_count=0, owner_address=0)
 
 
 def _held_lock() -> MutexInfo:
     return MutexInfo(
         name="bench_lock",
-        address=0x3000,
+        location=Location(0x3000),
         lock_count=1,
         owner_address=0x4000,
         owner_name="lock_owner_id",
@@ -726,7 +746,7 @@ def test_default_sort_groups_by_type_then_name(controller, theme):
 def _lock_with(waiters: tuple[str, ...]) -> MutexInfo:
     return MutexInfo(
         name="bench_lock",
-        address=0x3000,
+        location=Location(0x3000),
         lock_count=1,
         owner_address=0x4000,
         owner_name="lock_owner_id",
@@ -811,8 +831,10 @@ def test_count_graph_is_colored_while_threads_wait(controller, distinct_theme):
     controller.detailing = ("semaphores", 0x2000)
     view = SemaphoreDetailView(controller, distinct_theme)
 
-    queued = SemaphoreInfo(name="s", address=0x2000, count=0, limit=4, waiters=("taker",))
-    idle = SemaphoreInfo(name="s", address=0x2000, count=4, limit=4, waiters=())
+    queued = SemaphoreInfo(
+        name="s", location=Location(0x2000), count=0, limit=4, waiters=("taker",)
+    )
+    idle = SemaphoreInfo(name="s", location=Location(0x2000), count=4, limit=4, waiters=())
     _feed(controller, "semaphores", queued, "count", [0, 1, 2])
 
     drawn: list[int] = []
@@ -834,7 +856,7 @@ def test_count_graph_plots_one_column_per_sample(controller, theme):
 
     width = 60
     controller.detailing = ("semaphores", 0x2000)
-    sem = SemaphoreInfo(name="s", address=0x2000, count=2, limit=4, waiters=())
+    sem = SemaphoreInfo(name="s", location=Location(0x2000), count=2, limit=4, waiters=())
     _feed(controller, "semaphores", sem, "count", range(500))
     view = SemaphoreDetailView(controller, theme)
 
@@ -872,7 +894,7 @@ def _scaled_count_graph(controller, theme, sem: SemaphoreInfo, history: list[int
 
 def test_a_count_graph_without_a_limit_scales_to_the_highest_count(controller, theme):
     """Scaled to UINT_MAX, every count would sit on the bottom row."""
-    sem = SemaphoreInfo(name="s", address=0x2000, count=9, limit=0xFFFF_FFFF, waiters=())
+    sem = SemaphoreInfo(name="s", location=Location(0x2000), count=9, limit=0xFFFF_FFFF, waiters=())
 
     graph, drawn = _scaled_count_graph(controller, theme, sem, [3, 14, 9])
 
@@ -882,7 +904,7 @@ def test_a_count_graph_without_a_limit_scales_to_the_highest_count(controller, t
 
 
 def test_a_count_graph_before_the_init_names_it_and_draws_no_limit(controller, theme):
-    sem = SemaphoreInfo(name="s", address=0x2000, count=0, limit=0, waiters=())
+    sem = SemaphoreInfo(name="s", location=Location(0x2000), count=0, limit=0, waiters=())
 
     graph, drawn = _scaled_count_graph(controller, theme, sem, [0, 0])
 
@@ -917,7 +939,9 @@ def test_views_hold_a_waiter_burst_at_any_terminal_size(controller, theme, queue
     waiters = tuple(f"waiter_number_{i}" for i in range(queued))
     controller.detailing = ("mutexes", 0x3000)
     controller.detailing = ("semaphores", 0x2000)
-    sem = SemaphoreInfo(name="bench_slots", address=0x2000, count=2, limit=4, waiters=waiters)
+    sem = SemaphoreInfo(
+        name="bench_slots", location=Location(0x2000), count=2, limit=4, waiters=waiters
+    )
     for _ in range(500):
         _put(controller, mutexes=[_lock_with(waiters)])
     _feed(controller, "semaphores", sem, "count", [*range(499), 2])
@@ -987,9 +1011,15 @@ def test_msgq_row_shows_fill_and_message_size(controller, theme):
 def test_a_full_queue_reads_as_contention(controller, distinct_theme):
     """A full queue blocks its senders, so it carries the contended color."""
     view = KernelObjectListView(controller, distinct_theme)
-    full = MsgqInfo(name="q", address=0x1, used_msgs=4, max_msgs=4, msg_size=8, waiters=())
-    queued = MsgqInfo(name="q", address=0x1, used_msgs=0, max_msgs=4, msg_size=8, waiters=("rx",))
-    idle = MsgqInfo(name="q", address=0x1, used_msgs=1, max_msgs=4, msg_size=8, waiters=())
+    full = MsgqInfo(
+        name="q", location=Location(0x1), used_msgs=4, max_msgs=4, msg_size=8, waiters=()
+    )
+    queued = MsgqInfo(
+        name="q", location=Location(0x1), used_msgs=0, max_msgs=4, msg_size=8, waiters=("rx",)
+    )
+    idle = MsgqInfo(
+        name="q", location=Location(0x1), used_msgs=1, max_msgs=4, msg_size=8, waiters=()
+    )
 
     assert view._info.row_values(MSGQ, full)[3] == distinct_theme.ERROR
     assert view._info.row_values(MSGQ, queued)[3] == distinct_theme.PROGRESS_BAR_MEDIUM
@@ -998,7 +1028,9 @@ def test_a_full_queue_reads_as_contention(controller, distinct_theme):
 
 def test_a_zero_capacity_queue_row_does_not_divide_by_zero(controller, theme):
     view = KernelObjectListView(controller, theme)
-    msgq = MsgqInfo(name="q", address=0x1, used_msgs=0, max_msgs=0, msg_size=4, waiters=())
+    msgq = MsgqInfo(
+        name="q", location=Location(0x1), used_msgs=0, max_msgs=0, msg_size=4, waiters=()
+    )
 
     assert view._info.row_values(MSGQ, msgq)[0] == 0.0
 
@@ -1046,7 +1078,7 @@ def _busy_workq(**fields) -> WorkqInfo:
     """``bench_workq`` running a handler with two items behind it."""
     values = {
         "name": "bench_workq",
-        "address": 0x7000,
+        "location": Location(0x7000),
         "flags": 0b0011,
         "pending": ("tick_work (work_handler)", "trail_work (work_handler)"),
         "thread_name": "bench_workq",
@@ -1143,7 +1175,13 @@ def test_a_slab_that_never_allocated_gets_no_mark(controller, theme):
     view = KernelObjectListView(controller, theme)
     view._info.set_field_widths(5, 24, 22, 30)
     untouched = MemSlabInfo(
-        name="pool", address=0x1, num_blocks=4, block_size=44, num_used=0, max_used=0, waiters=()
+        name="pool",
+        location=Location(0x1),
+        num_blocks=4,
+        block_size=44,
+        num_used=0,
+        max_used=0,
+        waiters=(),
     )
 
     marks: list[float | None] = []
@@ -1159,7 +1197,9 @@ def test_a_slab_that_never_allocated_gets_no_mark(controller, theme):
 def test_a_slab_without_a_tracked_peak_gets_no_mark(controller, theme):
     view = KernelObjectListView(controller, theme)
     view._info.set_field_widths(5, 24, 22, 30)
-    slab = MemSlabInfo(name="s", address=0x1, num_blocks=8, block_size=64, num_used=2, waiters=())
+    slab = MemSlabInfo(
+        name="s", location=Location(0x1), num_blocks=8, block_size=64, num_used=2, waiters=()
+    )
 
     marks: list[float | None] = []
     view._info.state_bar.draw = lambda stdscr, y, x, pct, label=None, attr=None, mark=None: (
@@ -1175,11 +1215,20 @@ def test_a_slab_without_a_tracked_peak_gets_no_mark(controller, theme):
 def test_an_exhausted_slab_reads_as_contention(controller, distinct_theme):
     """Every block is out, so the next allocation blocks."""
     view = KernelObjectListView(controller, distinct_theme)
-    out = MemSlabInfo(name="s", address=0x1, num_blocks=4, block_size=32, num_used=4, waiters=())
-    waited = MemSlabInfo(
-        name="s", address=0x1, num_blocks=4, block_size=32, num_used=2, waiters=("worker",)
+    out = MemSlabInfo(
+        name="s", location=Location(0x1), num_blocks=4, block_size=32, num_used=4, waiters=()
     )
-    idle = MemSlabInfo(name="s", address=0x1, num_blocks=4, block_size=32, num_used=1, waiters=())
+    waited = MemSlabInfo(
+        name="s",
+        location=Location(0x1),
+        num_blocks=4,
+        block_size=32,
+        num_used=2,
+        waiters=("worker",),
+    )
+    idle = MemSlabInfo(
+        name="s", location=Location(0x1), num_blocks=4, block_size=32, num_used=1, waiters=()
+    )
 
     assert view._info.row_values(MEM_SLAB, out)[3] == distinct_theme.ERROR
     assert view._info.row_values(MEM_SLAB, waited)[3] == distinct_theme.PROGRESS_BAR_MEDIUM
@@ -1224,7 +1273,11 @@ def test_the_slab_detail_says_when_the_peak_is_not_tracked(controller, distinct_
         controller,
         mem_slabs=[
             MemSlabInfo(
-                name="frame_slab", address=0x5000, num_blocks=16, block_size=256, num_used=6
+                name="frame_slab",
+                location=Location(0x5000),
+                num_blocks=16,
+                block_size=256,
+                num_used=6,
             )
         ],
     )
@@ -1249,7 +1302,7 @@ def _heap(
     total = free + used
     return HeapInfo(
         name=name,
-        address=0x6000,
+        location=Location(0x6000),
         free_bytes=free,
         allocated_bytes=used,
         max_allocated_bytes=peak,
@@ -1360,7 +1413,9 @@ def test_a_narrow_terminal_draws_the_queue_under_the_graph(controller, theme):
 
 def test_a_detail_view_names_where_the_object_is_declared(controller, theme):
     site = ("/home/dev/ws/app/src/main.c", 264)
-    _put(controller, semaphores=[SemaphoreInfo("data_ready", 0x2000, 0, 4, (), decl_site=site)])
+    _put(
+        controller, semaphores=[SemaphoreInfo("data_ready", Location(0x2000, site=site), 0, 4, ())]
+    )
     controller.detailing = ("semaphores", 0x2000)
     view = SemaphoreDetailView(controller, theme)
 
@@ -1383,7 +1438,7 @@ def test_the_timer_strip_marks_each_frame_running_or_stopped(controller, theme):
     if not hasattr(curses, "ACS_S3"):
         curses.ACS_S3 = ord("-")
 
-    timer = TimerInfo("bench_oneshot", 0x7000, False, 0, 0, None, None, None, None, waiters=())
+    timer = TimerInfo("bench_oneshot", Location(0x7000), False, 0, 0, None, None, waiters=())
     _feed(controller, "timers", timer, "is_running", [False, True, True, False])
     controller.detailing = ("timers", 0x7000)
 

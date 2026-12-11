@@ -162,12 +162,12 @@ def _heap_controller(waiters=("worker",), used_chunks=8, free=256):
     """Controller holding one heap under the cursor, with a walkable chunk map."""
     from unittest.mock import MagicMock
 
-    from zview.backend.base import HeapInfo
+    from zview.backend.base import HeapInfo, Location
 
     chunks = [{"used": i % 2 == 0, "size": 64} for i in range(used_chunks)]
     heap = HeapInfo(
         name="bench_heap",
-        address=0x5000,
+        location=Location(0x5000),
         free_bytes=free,
         allocated_bytes=256,
         max_allocated_bytes=320,

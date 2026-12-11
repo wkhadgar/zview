@@ -4,20 +4,18 @@
 
 import curses
 
-from zview.backend.base import TimerInfo
+from zview.backend.base import Location, TimerInfo
 from zview.frontend.tui.views.base import Any, ZViewTUIAttributes
 from zview.frontend.tui.views.kernel_object_detail import KernelObjectDetailView
 from zview.frontend.tui.widgets import SiteValue, TUIBox, TUIGraph
 from zview.kinds import BY_KEY
 
 
-def _function_cell(
-    pointer: int | None, symbol: str | None, site: tuple[str, int] | None
-) -> str | SiteValue:
+def _function_cell(function: Location | None) -> str | SiteValue:
     """A callback with the source site the ELF gives for it, or ``-`` for none."""
-    if pointer is None:
+    if function is None:
         return "-"
-    return SiteValue(site, pointer, symbol)
+    return SiteValue(function)
 
 
 class TimerDetailView(KernelObjectDetailView):
@@ -63,8 +61,8 @@ class TimerDetailView(KernelObjectDetailView):
             [
                 self._site(timer),
                 "oneshot" if timer.is_oneshot else f"{timer.period_ticks} ticks",
-                _function_cell(timer.expiry_fn, timer.expiry_fn_symbol, timer.expiry_fn_site),
-                _function_cell(timer.stop_fn, timer.stop_fn_symbol, timer.stop_fn_site),
+                _function_cell(timer.expiry_fn),
+                _function_cell(timer.stop_fn),
             ],
         )
 

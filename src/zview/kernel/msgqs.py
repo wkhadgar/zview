@@ -59,12 +59,11 @@ class Msgqs(Group):
 
             msgqs[label] = MsgqInfo(
                 name=label,
-                address=address,
+                location=session.elf.object_location(address),
                 used_msgs=words[used_idx],
                 max_msgs=words[max_idx],
                 msg_size=words[size_idx],
                 waiters=waiters,
-                decl_site=session.elf.decl_site(address),
             )
 
         return msgqs

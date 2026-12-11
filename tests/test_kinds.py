@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from zview.backend.base import HeapInfo, ThreadInfo, ThreadRuntime
+from zview.backend.base import HeapInfo, Location, ThreadInfo, ThreadRuntime
 from zview.frontend.tui.views.kernel_object_list import KernelObjectListView
 from zview.kernel.groups import GROUPS
 from zview.kinds import BY_KEY, KINDS
@@ -28,7 +28,7 @@ def test_a_thread_reads_at_a_glance_from_its_measured_share():
 
     def thread(cpu: float | None, active: bool) -> ThreadInfo:
         runtime = ThreadRuntime(cpu, cpu, active, None, None)
-        return ThreadInfo(0x1000, 0, 512, "main", runtime)
+        return ThreadInfo(Location(0x1000), 0, 512, "main", runtime)
 
     threads = BY_KEY["threads"]
 
@@ -40,7 +40,7 @@ def test_a_thread_reads_at_a_glance_from_its_measured_share():
 def test_a_row_in_json_keeps_every_field_beside_its_line_and_glance():
     """A thread's scheduler ``state`` field must survive its glance."""
     runtime = ThreadRuntime(40.0, 25.0, True, 64, 12.5)
-    info = ThreadInfo(0x1000, 0, 512, "main", runtime, state=4)
+    info = ThreadInfo(Location(0x1000), 0, 512, "main", runtime, state=4)
 
     row = BY_KEY["threads"].to_json(info)
 
@@ -48,7 +48,9 @@ def test_a_row_in_json_keeps_every_field_beside_its_line_and_glance():
     assert row["runtime"]["cpu"] == 40.0
     assert row["line"] == BY_KEY["threads"].dump(info)
     assert row["glance"] == {"fill": 25.0, "text": "running", "level": "busy"}
-    assert "glance" not in BY_KEY["threads"].to_json(ThreadInfo(0x1000, 0, 512, "main", None))
+    assert "glance" not in BY_KEY["threads"].to_json(
+        ThreadInfo(Location(0x1000), 0, 512, "main", None)
+    )
 
 
 def test_every_kind_describes_each_field_its_rows_carry():
@@ -68,7 +70,7 @@ def test_a_kinds_catalog_types_nested_fields_by_their_dotted_path():
 
 def test_a_heaps_chunk_map_folds_neighbours_alike_into_runs_in_order():
     used, free = {"used": True, "size": 16}, {"used": False, "size": 16}
-    heap = HeapInfo("bench_heap", 0x2000, 528, 48, 64, 8.3, [used, used, free, used], ())
+    heap = HeapInfo("bench_heap", Location(0x2000), 528, 48, 64, 8.3, [used, used, free, used], ())
 
     row = BY_KEY["heaps"].to_json(heap)
 

@@ -57,11 +57,10 @@ class Semaphores(Group):
 
             semaphores[label] = SemaphoreInfo(
                 name=label,
-                address=address,
+                location=session.elf.object_location(address),
                 count=words[count_idx],
                 limit=words[limit_idx],
                 waiters=waiters,
-                decl_site=session.elf.decl_site(address),
             )
 
         return semaphores

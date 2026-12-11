@@ -4,6 +4,7 @@
 
 import pytest
 
+from zview.backend.base import Location
 from zview.kernel.threads import walk_static_threads, walk_thread_list
 
 
@@ -46,6 +47,9 @@ class FakeElf:
         if name != "k_thread":
             raise LookupError(name)
         return self._size
+
+    def object_location(self, address: int) -> Location:
+        return Location(address)
 
 
 # Byte offsets for a synthetic 32-byte k_thread struct used across all tests.

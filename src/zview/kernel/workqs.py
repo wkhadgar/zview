@@ -147,13 +147,12 @@ class Workqs(Group):
 
             workqs[label] = WorkqInfo(
                 name=label,
-                address=address,
+                location=session.elf.object_location(address),
                 flags=word(words, layout.workq_flags),
                 pending=pending,
                 is_pending_truncated=truncated,
                 thread_name=(thread_names or {}).get(thread),
                 waiters=waiters,
-                decl_site=session.elf.decl_site(address),
             )
 
         return workqs

@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 
+from zview.backend.base import Location
 from zview.kernel.layout import KernelLayout
 from zview.kernel.mem_slabs import MemSlabs
 from zview.kernel.session import Session
@@ -33,6 +34,9 @@ class FakeElf:
 
     def decl_site(self, address: int) -> None:
         return None
+
+    def object_location(self, address: int) -> Location:
+        return Location(address, None, self.decl_site(address))
 
     def get_struct_size(self, name: str) -> int:
         if name != "k_mem_slab":

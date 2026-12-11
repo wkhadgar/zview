@@ -4,7 +4,7 @@
 
 import dataclasses
 
-from zview.backend.base import WorkqInfo
+from zview.backend.base import Location, WorkqInfo
 from zview.kernel.layout import KernelLayout
 from zview.kernel.session import Session
 from zview.kernel.workqs import Workqs
@@ -37,6 +37,9 @@ class FakeElf:
 
     def get_symbol_name_at(self, addr: int) -> str | None:
         return self._symbols.get(addr)
+
+    def object_location(self, address: int) -> Location:
+        return Location(address, self.get_symbol_name_at(address), self.decl_site(address))
 
 
 # Offsets as they sit on the target, past the deprecated embedded thread.
@@ -251,7 +254,7 @@ def test_the_deprecated_thread_is_never_read():
 
 
 def test_the_state_words_follow_the_bits():
-    queue = WorkqInfo(name="q", address=QUEUE, flags=STARTED | BUSY | PLUGGED)
+    queue = WorkqInfo(name="q", location=Location(QUEUE), flags=STARTED | BUSY | PLUGGED)
 
     assert queue.states == ("started", "busy", "plugged")
-    assert WorkqInfo(name="q", address=QUEUE, flags=0).states == ()
+    assert WorkqInfo(name="q", location=Location(QUEUE), flags=0).states == ()

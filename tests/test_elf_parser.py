@@ -151,6 +151,18 @@ def test_a_declared_name_that_is_not_a_data_symbol_is_not_an_instance():
     assert inspector.find_struct_instances("k_sem") == {}
 
 
+def test_an_object_is_named_by_its_own_symbol_over_a_section_marker_at_its_address():
+    inspector = _inspector(
+        [],
+        symbols={
+            "_k_timer_list_start": [(0x20000100, 0, False)],
+            "bench_oneshot": [(0x20000100, 56, True)],
+        },
+    )
+
+    assert inspector.get_symbol_name_at(0x20000100) == "bench_oneshot"
+
+
 def test_a_located_instance_carries_its_dwarf_address(parser):
     assert parser.find_struct_instances("k_heap") == {
         "my_kernel_heap": parser.get_symbol_info("my_kernel_heap", "address")
