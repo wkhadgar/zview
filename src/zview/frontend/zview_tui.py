@@ -518,8 +518,10 @@ class ZView:
                 self.report(f"TARGET LOST\n\n{text}")
             case ReplayEnd():
                 self.report("Recording ended; replay complete.")
-            case Notice(text):
+            case Notice(text, is_fault=True):
                 self.report(f"Error: {text}")
+            case Notice(text):
+                self.report(text)
             case Frame():
                 self.status_message = f"Running{'.' * (self.update_count % 4)}"
                 self.update_count += 1

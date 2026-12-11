@@ -8,7 +8,11 @@ from collections.abc import Sequence
 
 from pylink import JLink, JLinkException, JLinkInterfaces
 
-from zview.backend.base import AbstractScraper, ProbeConnectFailure
+from zview.backend.base import AbstractScraper, CoreState, ProbeConnectFailure
+
+# The Cortex-M Debug Halting Control and Status Register, and its lockup bit.
+_DHCSR = 0xE000EDF0
+_S_LOCKUP = 1 << 19
 
 
 class JLinkScraper(AbstractScraper):
@@ -58,6 +62,13 @@ class JLinkScraper(AbstractScraper):
 
     def read32(self, at: int, amount: int = 1) -> Sequence[int]:
         return self.probe.memory_read32(at, amount)
+
+    def core_state(self) -> CoreState:
+        """pylink tells a halt; a lockup is only in the DHCSR, which reads while running."""
+        if self.probe.halted():
+            return CoreState.HALTED
+        dhcsr = self.probe.memory_read32(_DHCSR, 1)[0]
+        return CoreState.LOCKED_UP if dhcsr & _S_LOCKUP else CoreState.RUNNING
 
     def read64(self, at: int, amount: int = 1) -> Sequence[int]:
         return self.probe.memory_read64(at, amount)

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import IO
 
 from zview import __version__
-from zview.backend.base import AbstractScraper, Read, ReplayError
+from zview.backend.base import AbstractScraper, CoreState, Read, ReplayError
 from zview.selection import Selection
 
 logger = logging.getLogger("zview.recording")
@@ -162,6 +162,14 @@ class RecordingScraper(AbstractScraper):
     def end_batch(self) -> None:
         self._wrapped.end_batch()
         self._emit("end_batch", {})
+
+    def core_state(self) -> CoreState | None:
+        return self._wrapped.core_state()
+
+    @property
+    def direct(self) -> AbstractScraper:
+        """The wrapped probe: what it reads is left out of the recording."""
+        return self._wrapped.direct
 
     def read_bytes(self, at: int, amount: int) -> bytes:
         args = {"at": at, "amount": amount}

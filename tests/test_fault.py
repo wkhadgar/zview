@@ -6,8 +6,15 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from zview.backend.base import Location
-from zview.kernel.fault import BFARVALID, MMARVALID, FaultError, decode, summary
+from zview.backend.base import CoreState, Location
+from zview.kernel.fault import (
+    BFARVALID,
+    MMARVALID,
+    FaultError,
+    decode,
+    state_notice,
+    summary,
+)
 from zview.orchestrator import ZScraper
 
 MPU_DATA = 1 << 1
@@ -57,4 +64,35 @@ def test_a_core_without_the_registers_is_refused_before_any_read():
 
     with pytest.raises(FaultError, match="no fault status registers"):
         scraper.read_fault()
-    scraper._m_scraper.read32.assert_not_called()
+    scraper._m_scraper.direct.read32.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("previous", "state"),
+    [
+        (None, None),
+        (None, CoreState.RUNNING),
+        (CoreState.RUNNING, CoreState.RUNNING),
+        (CoreState.LOCKED_UP, None),
+    ],
+)
+def test_a_steady_or_unknown_state_says_nothing(previous, state):
+    assert state_notice(previous, state, None) is None
+
+
+def test_a_board_found_halted_says_so():
+    assert state_notice(None, CoreState.HALTED, None) == "the core is halted"
+
+
+def test_a_lockup_carries_its_fault():
+    line = state_notice(CoreState.RUNNING, CoreState.LOCKED_UP, "fault detected: divide by zero")
+
+    assert line == "the core locked up: fault detected: divide by zero"
+
+
+def test_a_lockup_without_fault_registers_is_still_told():
+    assert state_notice(CoreState.RUNNING, CoreState.LOCKED_UP, None) == "the core is locked up"
+
+
+def test_a_core_that_runs_after_a_halt_says_so():
+    assert state_notice(CoreState.HALTED, CoreState.RUNNING, None) == "the core runs again"

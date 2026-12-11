@@ -25,9 +25,13 @@ class Frame:
 
 @dataclass(frozen=True)
 class Notice:
-    """A fault the poll went on after, such as a read that failed once."""
+    """
+    A message from a poll that goes on: a fault, such as a read that failed
+    once, or a change it saw that is no fault, such as the core running again.
+    """
 
     text: str
+    is_fault: bool = True
 
 
 @dataclass(frozen=True)
