@@ -86,6 +86,9 @@ def location_fields(prefix: str, what: str, sited: str) -> dict[str, FieldDoc]:
         f"{prefix}.site": FieldDoc(
             f"The source path and line {what} is {sited} at, if the ELF knows."
         ),
+        f"{prefix}.offset": FieldDoc(
+            f"How far into its symbol the address of {what} is, 0 at its start.", Unit.BYTES
+        ),
     }
 
 

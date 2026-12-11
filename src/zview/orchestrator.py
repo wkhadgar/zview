@@ -244,7 +244,7 @@ class ZScraper:
             words = probe.read32(fault.FAULT_STATUS, fault.FAULT_STATUS_WORDS)
         finally:
             probe.end_batch()
-        return fault.decode(words)
+        return fault.decode(words, self._elf_inspector.locate)
 
     def core_state(self) -> CoreState | None:
         """The core's run state as the probe sees it, ``None`` where it cannot tell."""

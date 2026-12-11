@@ -163,6 +163,46 @@ def test_an_object_is_named_by_its_own_symbol_over_a_section_marker_at_its_addre
     assert inspector.get_symbol_name_at(0x20000100) == "bench_oneshot"
 
 
+def _located(symbols: dict[str, list[tuple[int, int, bool]]]) -> ElfInspector:
+    inspector = _inspector([], symbols=symbols)
+    inspector._line_addresses, inspector._line_sites, inspector._decl_sites = [], [], {}
+    return inspector
+
+
+def test_a_return_address_inside_a_function_is_told_from_its_start():
+    """A Thumb function's symbol and an LR both carry bit 0 set."""
+    inspector = _located({"tick_expiry": [(0x10000A2D, 0x40, False)]})
+
+    location = inspector.locate(0x10000A49)
+
+    assert (location.symbol, location.offset) == ("tick_expiry", 0x1C)
+
+
+def test_a_return_address_past_its_caller_names_the_caller():
+    """A call to a function that never returns ends its caller, so the LR is the next function."""
+    inspector = _located(
+        {
+            "k_sys_fatal_error_handler": [(0x54EF, 0x6, False)],
+            "z_heap_alloc_helper": [(0x54F5, 0x20, False)],
+        }
+    )
+
+    location = inspector.locate_return(0x54F5)
+
+    assert (location.address, location.symbol, location.offset) == (
+        0x54F5,
+        "k_sys_fatal_error_handler",
+        0x6,
+    )
+
+
+def test_a_data_address_inside_an_object_names_no_object():
+    """An overflow past a stack's bottom lands in the stack below, which did nothing."""
+    inspector = _located({"bench_workq_stack": [(0x20005540, 0x300, True)]})
+
+    assert inspector.locate(0x20005838).symbol is None
+
+
 def test_a_located_instance_carries_its_dwarf_address(parser):
     assert parser.find_struct_instances("k_heap") == {
         "my_kernel_heap": parser.get_symbol_info("my_kernel_heap", "address")

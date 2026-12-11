@@ -59,13 +59,15 @@ class CoreState(enum.Enum):
 @dataclass(frozen=True)
 class Location:
     """
-    An address on the target. ``symbol`` names what is there and ``site`` is
-    its ``(path, line)``, each ``None`` while the ELF does not know.
+    An address on the target. ``symbol`` names what holds it, ``offset``
+    bytes into it, and ``site`` is its ``(path, line)``, each ``None`` while
+    the ELF does not know.
     """
 
     address: int
     symbol: str | None = None
     site: tuple[str, int] | None = None
+    offset: int = 0
 
 
 class Located:

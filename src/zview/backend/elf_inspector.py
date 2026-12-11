@@ -9,6 +9,7 @@ plain Python dicts. The result is cached to disk so that subsequent sessions
 on the same unmodified ELF skip the scan entirely.
 """
 
+import bisect
 import hashlib
 import hmac
 import io
@@ -30,7 +31,7 @@ from zview.backend.base import Location
 _CACHE_HMAC_KEY = hashlib.sha256(str(Path.home()).encode()).digest()
 _HMAC_SIZE = 32  # SHA-256 digest length in bytes
 
-_CACHE_SCHEMA_VERSION = 10
+_CACHE_SCHEMA_VERSION = 11
 
 # DWARF location opcodes: an object's own address, and the frame and register
 # forms a function local takes.
@@ -149,6 +150,10 @@ class ElfInspector:
         self._nested_instances: dict[str, dict[str, list[int]]] = {}
         self._decl_sites: dict[int, tuple[int, int, int]] = {}
         self._function_sites: dict[int, tuple[int, int, int]] = {}
+        # The line table, sorted by address: each row's site holds up to the
+        # next row, and a None one ends a run of code.
+        self._line_addresses: list[int] = []
+        self._line_sites: list[tuple[int, int, int] | None] = []
         self._resolved_files: dict[tuple[int, int], str] = {}
         # The type graph by DIE offset, and each global's (address, type, site).
         self._types: dict[int, tuple] = {}
@@ -246,6 +251,8 @@ class ElfInspector:
             self._nested_instances = data["nested"]
             self._decl_sites = data["decl_sites"]
             self._function_sites = data["function_sites"]
+            self._line_addresses = data["line_addresses"]
+            self._line_sites = data["line_sites"]
             self._types = data["types"]
             self._globals = data["globals"]
             self._cpu_arch = data["cpu_arch"]
@@ -279,6 +286,8 @@ class ElfInspector:
             "nested": self._nested_instances,
             "decl_sites": self._decl_sites,
             "function_sites": self._function_sites,
+            "line_addresses": self._line_addresses,
+            "line_sites": self._line_sites,
             "types": self._types,
             "globals": self._globals,
             "cpu_arch": self._cpu_arch,
@@ -517,6 +526,7 @@ class ElfInspector:
             pending_vars: list[tuple[str, int, int | None, bool]] = []
             member_types: dict[tuple[str, str], int] = {}
             graph = _TypeGraph()
+            line_rows: list[tuple[int, tuple[int, int, int] | None]] = []
 
             for CU in dwarf.iter_CUs():
                 cu_offset = CU.cu_offset
@@ -591,6 +601,14 @@ class ElfInspector:
                         if low_pc and low_pc.value and site is not None:
                             # Thumb code pointers carry bit 0 set.
                             self._function_sites[low_pc.value & ~1] = site
+
+                line_rows.extend(self._line_rows(dwarf, CU))
+
+            # Rows at one address: the last one is what runs there.
+            line_rows.sort(key=lambda row: row[0])
+            by_address = dict(line_rows)
+            self._line_addresses = list(by_address)
+            self._line_sites = list(by_address.values())
 
             self._types = graph.types
             for (struct_name, member), type_offset in member_types.items():
@@ -772,6 +790,75 @@ class ElfInspector:
         if pointer == 0:
             return None
         return Location(pointer, self.get_symbol_name_at(pointer & ~1), self.function_site(pointer))
+
+    def line_site(self, address: int) -> tuple[str, int] | None:
+        """``(path, line)`` of the instruction at ``address``, if the line table covers it."""
+        index = bisect.bisect_right(self._line_addresses, address & ~1) - 1
+        if index < 0:
+            return None
+        return self._resolve_site(self._line_sites[index])
+
+    def containing_function(self, address: int) -> tuple[str, int] | None:
+        """The function whose code holds ``address``: its name and its start, else ``None``."""
+        spans = getattr(self, "_function_spans", None)
+        if spans is None:
+            spans = sorted(
+                (start & ~1, size, name)
+                for name, starts in self._symbols_address.items()
+                if not name.startswith("$")
+                for start, size, is_object in zip(
+                    starts, self._symbols_size[name], self._symbols_is_object[name], strict=True
+                )
+                if size and not is_object
+            )
+            self._function_spans = spans
+            self._function_starts = [span[0] for span in spans]
+
+        index = bisect.bisect_right(self._function_starts, address & ~1) - 1
+        if index < 0:
+            return None
+        start, size, name = spans[index]
+        return (name, start) if address & ~1 < start + size else None
+
+    def locate(self, address: int) -> Location:
+        """
+        Any address on the target: in code, the function holding it and the
+        line run there; elsewhere, only an object starting at it.
+        """
+        return self._place(address, address)
+
+    def locate_return(self, address: int) -> Location:
+        """
+        A return address, such as an LR: placed by the call before it, since a
+        call to a function that never returns is the last of its caller.
+        """
+        return self._place(address, (address & ~1) - 1)
+
+    def _place(self, address: int, at: int) -> Location:
+        """The Location of ``address``, its function and line those holding ``at``."""
+        function = self.containing_function(at)
+        if function is None:
+            return self.object_location(address)
+
+        name, start = function
+        return Location(address, name, self.line_site(at), (address & ~1) - start)
+
+    @staticmethod
+    def _line_rows(dwarf, cu) -> list[tuple[int, tuple[int, int, int] | None]]:
+        """A CU's line table rows as ``(address, site)``, an end of a run of code as ``None``."""
+        program = dwarf.line_program_for_CU(cu)
+        if program is None:
+            return []
+        return [
+            (
+                entry.state.address & ~1,
+                None
+                if entry.state.end_sequence
+                else (entry.state.file, entry.state.line, cu.cu_offset),
+            )
+            for entry in program.get_entries()
+            if entry.state is not None
+        ]
 
     def _resolve_site(self, site: tuple[int, int, int] | None) -> tuple[str, int] | None:
         """Turn a stored ``(file index, line, CU offset)`` into a path and a line."""

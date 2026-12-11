@@ -4,7 +4,7 @@
 
 """The Cortex-M fault status registers: where they are, and what their bits say."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from zview.backend.base import CoreState, Location
@@ -77,14 +77,17 @@ class FaultStatus:
         return cfsr + hfsr
 
 
-def decode(words: Sequence[int]) -> FaultStatus:
-    """The ``FaultStatus`` of the ``FAULT_STATUS_WORDS`` read at ``FAULT_STATUS``."""
+def decode(words: Sequence[int], locate: Callable[[int], Location] = Location) -> FaultStatus:
+    """
+    The ``FaultStatus`` of the ``FAULT_STATUS_WORDS`` read at ``FAULT_STATUS``,
+    each valid address made a ``Location`` by ``locate``.
+    """
     cfsr, hfsr, _dfsr, mmfar, bfar, _afsr = words
     return FaultStatus(
         cfsr=cfsr,
         hfsr=hfsr,
-        mmfar=Location(mmfar) if cfsr & MMARVALID else None,
-        bfar=Location(bfar) if cfsr & BFARVALID else None,
+        mmfar=locate(mmfar) if cfsr & MMARVALID else None,
+        bfar=locate(bfar) if cfsr & BFARVALID else None,
     )
 
 
