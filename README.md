@@ -53,7 +53,7 @@ manifest:
   projects:
     - name: zview
       url: https://github.com/wkhadgar/zview
-      revision: v0.32.0
+      revision: v0.32.1
       path: modules/tools/zview
       west-commands: scripts/west-commands.yml
 ```
@@ -190,7 +190,7 @@ frequency = "10M"
 usage-window = 4
 ```
 
-Options given on the command line win, and a command skips the options it does not take.
+Options given on the command line win, and a command skips the options it does not take. An `-i` or `-r` left empty picks the recording or the probe as the profile gives it.
 
 ### Command-specific arguments
 
@@ -334,7 +334,7 @@ west zview record -e build/zephyr/zephyr.elf -r jlink -t nRF5340_xxAA \
   -o capture.ndjson.gz --duration 30
 ```
 
-Bound the recording by either `--duration` (seconds) or `--frames` (number of data frames).
+Bound the recording by `--duration` (seconds), `--frames` (number of data frames), or both, and it stops at the first one reached.
 
 **Replay it later, no hardware needed:**
 

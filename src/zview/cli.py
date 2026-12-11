@@ -21,8 +21,17 @@ from zview.target import AVAILABLE_RUNNERS, CLOCKED_RUNNERS, Target
 logger = logging.getLogger("zview.cli")
 
 KNOWN_COMMANDS = ("live", "record", "replay", "dump")
-PROBE_COMMANDS = ("live", "record")
+# The sources of ``profile.SOURCES`` each command reads from.
+COMMAND_SOURCES = {
+    "live": {"runner"},
+    "record": {"runner"},
+    "replay": {"input"},
+    "dump": {"runner", "input"},
+}
 RUNNERS_NEEDING_TARGET = ("gdb", "jlink")
+
+# The recording bounds; record stops at the first one reached.
+BOUND_OPTIONS = ("duration", "frames")
 
 
 def _normalize_argv(argv: list[str]) -> list[str]:
@@ -61,8 +70,10 @@ def _add_live_target(parser: argparse.ArgumentParser) -> None:
         "-r",
         "--runner",
         choices=AVAILABLE_RUNNERS,
+        nargs="?",
+        const=profile.FROM_PROFILE,
         default=None,
-        help="Debug runner to attach to the live target.",
+        help="Debug runner to attach to the live target. If left empty, the profile's.",
     )
     parser.add_argument(
         "-t",
@@ -131,18 +142,20 @@ def _add_profile(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def apply_profile(args: argparse.Namespace, commands: dict[str, argparse.ArgumentParser]) -> None:
+def apply_profile(
+    args: argparse.Namespace, commands: dict[str, argparse.ArgumentParser]
+) -> dict[str, object]:
     """
-    Fill the options ``args`` was not given from its profile.
-    Raises ``ProfileError`` for a profile asked for that no file holds.
+    Fill the options ``args`` was not given from its profile, and return the ones
+    left unused. Raises ``ProfileError`` for a profile asked for that no file holds.
     """
     path = profile.find_file(Path.cwd())
     if path is None:
         if args.profile is not None:
             raise profile.ProfileError(f"--profile {args.profile}: no {profile.FILE_NAME} found.")
-        return
+        return {}
 
-    profile.apply(args, profile.load(path, args.profile), commands, path.parent)
+    return profile.apply(args, profile.load(path, args.profile), commands, path.parent)
 
 
 def _selection(args: argparse.Namespace) -> Selection:
@@ -155,7 +168,7 @@ def _recording(action: type[argparse.Action]) -> type[argparse.Action]:
     class Given(action):
         def __call__(self, parser, namespace, values, option_string=None):
             super().__call__(parser, namespace, values, option_string)
-            namespace.given = {*getattr(namespace, "given", ()), self.dest}
+            namespace.given = namespace.given | {self.dest}
 
     return Given
 
@@ -180,6 +193,7 @@ def register_commands(
         )
         for kind, action in list(parser._registries["action"].items()):
             parser.register("action", kind, _recording(action))
+        parser.set_defaults(given=frozenset())
         _add_profile(parser)
         return parser
 
@@ -200,9 +214,8 @@ def register_commands(
         metavar="FILE",
         help="Recording target path (.ndjson.gz).",
     )
-    bound = p_record.add_mutually_exclusive_group(required=True)
-    bound.add_argument("--duration", type=float, help="Recording bound, in seconds.")
-    bound.add_argument("--frames", type=int, help="Recording bound, in data frames.")
+    p_record.add_argument("--duration", type=float, help="Recording bound, in seconds.")
+    p_record.add_argument("--frames", type=int, help="Recording bound, in data frames.")
     _add_period(p_record)
     _add_selection(p_record)
 
@@ -211,9 +224,10 @@ def register_commands(
     p_replay.add_argument(
         "-i",
         "--input",
-        required=True,
+        nargs="?",
+        const=profile.FROM_PROFILE,
         metavar="FILE",
-        help="Recording source path (.ndjson.gz).",
+        help="Recording source path (.ndjson.gz). If left empty, the profile's.",
     )
     p_replay.add_argument(
         "--no-pacing",
@@ -233,8 +247,13 @@ def register_commands(
     p_dump.add_argument(
         "-i",
         "--input",
+        nargs="?",
+        const=profile.FROM_PROFILE,
         metavar="FILE",
-        help="Replay source path (.ndjson.gz). Mutually exclusive with --runner/--runner-target.",
+        help=(
+            "Replay source path (.ndjson.gz). If left empty, the profile's. "
+            "Mutually exclusive with the probe options (-r, -t, --frequency, --jlink-ip)."
+        ),
     )
     p_dump.add_argument(
         "--frame",
@@ -258,10 +277,8 @@ def register_commands(
 
 def _wants_runner(args: argparse.Namespace) -> bool:
     """True when ``args`` attaches to a probe."""
-    if args.cmd == "dump":
-        return args.input is None
-
-    return args.cmd in PROBE_COMMANDS
+    sources = COMMAND_SOURCES[args.cmd]
+    return "runner" in sources and not ("input" in sources and args.input)
 
 
 def needs_build_dir(args: argparse.Namespace) -> bool:
@@ -304,13 +321,27 @@ def fill_from_build_dir(args: argparse.Namespace, warn: Callable[[str], None]) -
 
 def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Post-parse cross-flag validation. Calls ``parser.error()`` on failure."""
+    for dest, value in vars(args).items():
+        if value is profile.FROM_PROFILE:
+            parser.error(
+                f"{args.cmd}: --{dest.replace('_', '-')} was left empty, and no profile gives it."
+            )
+
+    if len(profile.typed_sources(args)) > 1:
+        typed = sorted(profile.SOURCES["runner"] & args.given)
+        probe = ", ".join(f"--{dest.replace('_', '-')}" for dest in typed)
+        parser.error(f"{args.cmd}: --input is mutually exclusive with {probe}.")
+
+    if args.cmd == "replay" and args.input is None:
+        parser.error("replay: requires --input, typed or in a profile.")
+
     if args.elf_file is None:
         parser.error(f"{args.cmd}: requires --elf-file or --build-dir.")
 
     wants_runner = _wants_runner(args)
     probe_unset = wants_runner and (args.runner is None or args.runner_target is None)
     if probe_unset and args.build_dir is None:
-        recording = {"dump": "--input FILE, or "}.get(args.cmd, "")
+        recording = "--input FILE, or " if "input" in COMMAND_SOURCES[args.cmd] else ""
         parser.error(
             f"{args.cmd}: requires {recording}--runner and --runner-target, or --build-dir."
         )
@@ -326,17 +357,17 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
     if getattr(args, "period", 0) < 0:
         parser.error(f"{args.cmd}: --period must be >= 0.")
 
+    if args.cmd == "record" and args.duration is None and args.frames is None:
+        parser.error("record: requires --duration or --frames, typed or in a profile.")
+
     if getattr(args, "frames", None) is not None and args.frames < 1:
         parser.error(f"{args.cmd}: --frames must be >= 1.")
 
     if not 1 <= getattr(args, "usage_window", 1) <= USAGE_WINDOW_MAX:
         parser.error(f"{args.cmd}: --usage-window must be from 1 to {USAGE_WINDOW_MAX}.")
 
-    if args.cmd == "dump":
-        if args.input and {"runner", "runner_target"} & getattr(args, "given", set()):
-            parser.error("dump: --input is mutually exclusive with --runner/--runner-target.")
-        if args.frame < 1:
-            parser.error("dump: --frame must be >= 1.")
+    if args.cmd == "dump" and args.frame < 1:
+        parser.error("dump: --frame must be >= 1.")
 
 
 def _build_parser(
@@ -361,21 +392,37 @@ def _parse_args(
 ) -> argparse.Namespace:
     parser, commands = _build_parser(prog=prog, subcommand_epilogs=subcommand_epilogs)
     args = parser.parse_args(argv)
+    resolve(parser, args, commands, warn=_warn)
+    return args
 
+
+def resolve(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    commands: dict[str, argparse.ArgumentParser] | None = None,
+    *,
+    warn: Callable[[str], None],
+    find_build_dir: Callable[[argparse.Namespace], str] | None = None,
+) -> None:
+    """
+    Fill ``args`` from its profile, when ``commands`` is given, and from its build
+    directory, found by ``find_build_dir`` when unset, then check it. Calls
+    ``parser.error()`` on a bad argument, and names the profile options left unused.
+    """
+    unused = {}
     try:
-        apply_profile(args, commands)
-    except profile.ProfileError as e:
+        if commands is not None:
+            unused = apply_profile(args, commands)
+        if find_build_dir is not None and args.build_dir is None and needs_build_dir(args):
+            args.build_dir = find_build_dir(args)
+        if args.build_dir is not None:
+            fill_from_build_dir(args, warn=warn)
+    except (profile.ProfileError, BuildDirError) as e:
         parser.error(str(e))
 
-    if args.build_dir is not None:
-        try:
-            fill_from_build_dir(args, warn=_warn)
-        except BuildDirError as e:
-            parser.error(str(e))
-
     validate_args(parser, args)
-
-    return args
+    if unused:
+        print(f"{args.cmd}: unused from the profile: {profile.as_options(unused)}", file=sys.stderr)
 
 
 def _warn(message: str) -> None:
@@ -426,15 +473,9 @@ def target_from_args(
     the selection ``--match`` gives. Calls ``parser.error()`` on a bad argument.
     """
     args.cmd = "replay" if args.input else "live"
-    if args.input and (args.runner or args.runner_target):
-        parser.error("--input is mutually exclusive with --runner/--runner-target.")
-
-    if args.build_dir is not None:
-        try:
-            fill_from_build_dir(args, warn=_warn)
-        except BuildDirError as e:
-            parser.error(str(e))
-    validate_args(parser, args)
+    # With no profile, every option set was typed.
+    args.given = frozenset(dest for dest, value in vars(args).items() if value is not None)
+    resolve(parser, args, warn=_warn)
 
     try:
         selection = None if args.match is None else _selection(args)
@@ -455,7 +496,19 @@ def _do_live(args) -> int:
     return 0
 
 
+def _bounds(args) -> str:
+    """Each recording bound set, marking the untyped ones, which came from the profile."""
+    bounds = [
+        f"--{dest} {getattr(args, dest):g}" + ("" if dest in args.given else " (profile)")
+        for dest in BOUND_OPTIONS
+        if getattr(args, dest) is not None
+    ]
+    return " or ".join(bounds) + (", the first reached" if len(bounds) > 1 else "")
+
+
 def _do_record(args) -> int:
+    if any(getattr(args, dest) is not None and dest not in args.given for dest in BOUND_OPTIONS):
+        print(f"record: stops at {_bounds(args)}", file=sys.stderr)
     backend = _probe(args).backend()
     captured = record_session(
         backend,
