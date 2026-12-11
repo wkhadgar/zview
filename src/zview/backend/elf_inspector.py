@@ -30,7 +30,7 @@ from zview.backend.base import Location
 _CACHE_HMAC_KEY = hashlib.sha256(str(Path.home()).encode()).digest()
 _HMAC_SIZE = 32  # SHA-256 digest length in bytes
 
-_CACHE_SCHEMA_VERSION = 9
+_CACHE_SCHEMA_VERSION = 10
 
 # DWARF location opcodes: an object's own address, and the frame and register
 # forms a function local takes.
@@ -155,6 +155,7 @@ class ElfInspector:
         self._globals: dict[str, list[tuple[int, int, tuple[int, int, int] | None]]] = {}
         self._elfclass = 0
         self._is_little_endian = True
+        self._cpu_arch: int | None = None
 
         if not self._load_cache():
             print("Loading ELF. This may take a while...", end="", flush=True, file=sys.stderr)
@@ -247,6 +248,7 @@ class ElfInspector:
             self._function_sites = data["function_sites"]
             self._types = data["types"]
             self._globals = data["globals"]
+            self._cpu_arch = data["cpu_arch"]
             return True
 
         except (EOFError, ValueError, TypeError, KeyError, OSError):
@@ -279,6 +281,7 @@ class ElfInspector:
             "function_sites": self._function_sites,
             "types": self._types,
             "globals": self._globals,
+            "cpu_arch": self._cpu_arch,
         }
 
         tmp = self._cache_file.with_suffix(".tmp")
@@ -491,6 +494,7 @@ class ElfInspector:
             elf = ELFFile(file)
             self._is_little_endian = elf.little_endian
             self._elfclass = elf.elfclass
+            self._cpu_arch = self._m_profile_arch(elf)
 
             symtab = elf.get_section_by_name(".symtab")
             if symtab and isinstance(symtab, SymbolTableSection):
@@ -708,6 +712,27 @@ class ElfInspector:
         if struct_name not in self._struct_variables:
             return None
         return list(dict.fromkeys(self._struct_variables[struct_name]))
+
+    @property
+    def cpu_arch(self) -> int | None:
+        """The ARM ``Tag_CPU_arch`` of an M-profile ELF, else ``None``."""
+        return self._cpu_arch
+
+    @staticmethod
+    def _m_profile_arch(elf: ELFFile) -> int | None:
+        """``Tag_CPU_arch`` from ``elf``'s ARM attributes, when they name the M profile."""
+        section = elf.get_section_by_name(".ARM.attributes")
+        if section is None:
+            return None
+
+        tags = {
+            attribute.tag: attribute.value
+            for subsection in section.iter_subsections()
+            for subsubsection in subsection.iter_subsubsections()
+            for attribute in subsubsection.iter_attributes()
+        }
+        is_m_profile = tags.get("TAG_CPU_ARCH_PROFILE") == ord("M")
+        return tags.get("TAG_CPU_ARCH") if is_m_profile else None
 
     @property
     def types(self) -> dict[int, tuple]:

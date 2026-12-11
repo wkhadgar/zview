@@ -10,7 +10,8 @@ from typing import Literal
 from zview.backend.base import AbstractScraper
 from zview.backend.elf_inspector import ElfInspector
 from zview.backend.image import verify_target_image
-from zview.kernel import compat
+from zview.kernel import compat, fault
+from zview.kernel.fault import FaultError, FaultStatus
 from zview.kernel.group import Group
 from zview.kernel.groups import GROUPS
 from zview.kernel.layout import KernelLayout
@@ -227,6 +228,21 @@ class ZScraper:
             "site": site,
             "value": decode(types, self._elf_inspector.type_size, type_offset, data, is_little),
         }
+
+    def read_fault(self) -> FaultStatus:
+        """
+        Read the Cortex-M fault status registers once. Raises ``FaultError`` when
+        the ELF is not for a core that has them.
+        """
+        if self._elf_inspector.cpu_arch not in fault.FAULT_STATUS_ARCHS:
+            raise FaultError("This build's core has no fault status registers to read.")
+
+        self._m_scraper.begin_batch()
+        try:
+            words = self._m_scraper.read32(fault.FAULT_STATUS, fault.FAULT_STATUS_WORDS)
+        finally:
+            self._m_scraper.end_batch()
+        return fault.decode(words)
 
     def _poll_groups(self) -> dict:
         """
