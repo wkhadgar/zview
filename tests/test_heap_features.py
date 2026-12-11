@@ -32,7 +32,9 @@ def test_heap_warnings_and_polling(monkeypatch, tmp_path, fields_available, obje
     monkeypatch.setattr(compat, 'resolve_fields', resolve)
     monkeypatch.setattr(ElfInspector, 'find_struct_instances', discover)
     elf = Path(__file__).parent / 'fixtures' / 'zephyr.elf'
-    scraper = ZScraper(MagicMock(is_live=True, is_connected=True, watermark_cache={}), elf)
+    probe = MagicMock(is_live=True, is_connected=True, watermark_cache={})
+    probe.core_state.return_value = None
+    scraper = ZScraper(probe, elf)
     # The mock target holds no thread list to walk.
     monkeypatch.setattr(scraper.groups['threads'], 'discover', lambda session: {})
     scraper.discover()

@@ -16,6 +16,7 @@ def _core() -> Core:
     scraper = MagicMock()
     scraper.selection = Selection()
     scraper.read_frame.return_value = {"threads": []}
+    scraper.core_state.return_value = None
     return Core(scraper)
 
 
@@ -164,3 +165,22 @@ def test_full_events_keep_the_end_of_the_poll():
     kept = [core.events.get_nowait() for _ in range(core.events.qsize())]
     assert len(kept) == EVENTS_KEPT
     assert kept[-1] == Fatal("target lost")
+
+
+def test_only_a_notice_of_a_fault_stands_as_the_last_fault():
+    from zview.backend.base import CoreState
+    from zview.frames import Notice
+
+    core = _core()
+    core.scraper.active_exception.return_value = None
+    core.scraper.read_fault.side_effect = lambda: MagicMock(is_faulted=False)
+
+    core.scraper.core_state.return_value = CoreState.LOCKED_UP
+    core._watch_core()
+    core.scraper.core_state.return_value = CoreState.RUNNING
+    core._watch_core()
+
+    notices = [core.events.get_nowait() for _ in range(core.events.qsize())]
+    assert [notice.is_fault for notice in notices] == [True, False]
+    assert all(isinstance(notice, Notice) for notice in notices)
+    assert core.last_fault.startswith("the core locked up")

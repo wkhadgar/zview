@@ -7,7 +7,7 @@
 import contextlib
 from typing import Literal
 
-from zview.backend.base import AbstractScraper
+from zview.backend.base import AbstractScraper, CoreState
 from zview.backend.elf_inspector import ElfInspector
 from zview.backend.image import verify_target_image
 from zview.kernel import compat, fault
@@ -215,11 +215,8 @@ class ZScraper:
         if size > max_bytes:
             raise SymbolError(f"{symbol} is {size} bytes, over the {max_bytes}-byte limit.")
 
-        self._m_scraper.begin_batch()
-        try:
-            data = bytes(self._m_scraper.read_bytes(address, size))
-        finally:
-            self._m_scraper.end_batch()
+        with self._direct_batch() as probe:
+            data = bytes(probe.read_bytes(address, size))
         is_little = self._endianess == "little"
         return {
             "name": symbol,
@@ -238,12 +235,23 @@ class ZScraper:
         if self._elf_inspector.cpu_arch not in fault.FAULT_STATUS_ARCHS:
             raise FaultError("This build's core has no fault status registers to read.")
 
-        self._m_scraper.begin_batch()
-        try:
-            words = self._m_scraper.read32(fault.FAULT_STATUS, fault.FAULT_STATUS_WORDS)
-        finally:
-            self._m_scraper.end_batch()
+        with self._direct_batch() as probe:
+            words = probe.read32(fault.FAULT_STATUS, fault.FAULT_STATUS_WORDS)
         return fault.decode(words)
+
+    @contextlib.contextmanager
+    def _direct_batch(self):
+        """Read the probe directly, outside the recording, inside one batch."""
+        probe = self._m_scraper.direct
+        probe.begin_batch()
+        try:
+            yield probe
+        finally:
+            probe.end_batch()
+
+    def core_state(self) -> CoreState | None:
+        """The core's run state as the probe sees it, ``None`` where it cannot tell."""
+        return self._m_scraper.core_state()
 
     def _poll_groups(self) -> dict:
         """

@@ -7,7 +7,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from zview.backend.base import Location
+from zview.backend.base import CoreState, Location
 
 # CFSR, HFSR, DFSR, MMFAR, BFAR and AFSR, one word each.
 FAULT_STATUS = 0xE000ED28
@@ -100,3 +100,29 @@ def summary(status: FaultStatus) -> str:
         fault_line += f", bus at {hex(status.bfar.address)} (BFAR)"
 
     return fault_line
+
+
+def state_notice(
+    previous: CoreState | None, state: CoreState | None, fault_line: str | None
+) -> str | None:
+    """
+    The notice for the core's run state turning from ``previous`` to
+    ``state``, or ``None`` when there is nothing to say. ``fault_line`` is the
+    fault summary read on a lockup, ``None`` where it could not be read.
+    """
+    is_quiet = state is previous or state is None
+    if is_quiet or (previous is None and state is CoreState.RUNNING):
+        return None
+
+    return next(
+        text
+        for applies, text in (
+            (
+                state is CoreState.LOCKED_UP and fault_line is not None,
+                f"the core locked up: {fault_line}",
+            ),
+            (state is CoreState.RUNNING, "the core runs again"),
+            (True, f"the core is {state.value}"),
+        )
+        if applies
+    )

@@ -12,9 +12,10 @@ import threading
 import time
 from dataclasses import dataclass
 
+from zview.backend.base import CoreState
 from zview.backend.replay import ReplayComplete
 from zview.frames import Fatal, Frame, FrameHistory, Notice, ReplayEnd
-from zview.kernel.fault import FaultError, FaultStatus
+from zview.kernel.fault import FaultError, FaultStatus, state_notice, summary
 from zview.kernel.group import BrokenFrame
 from zview.kernel.symbols import SymbolError
 from zview.kernel.threads import USAGE_WINDOW_MAX
@@ -80,6 +81,8 @@ class Core:
         self._reading = threading.Lock()
         self._faults = 0
         self._frames_read = 0
+        # The core's run state at the latest frame, None until one is read.
+        self._core_state: CoreState | None = None
 
     def select(self, selection: Selection) -> None:
         """Show what ``selection`` reads, and read only that from a live target."""
@@ -244,6 +247,7 @@ class Core:
         once it is reattached.
         """
         self.frames = FrameHistory()
+        self._core_state = None
         self.scraper.reattach()
         self.build = Build.of(self.scraper)
         self.refresh()
@@ -258,6 +262,7 @@ class Core:
             self._publish(frame)
             self._frames_read += 1
             self._faults = 0
+            self._watch_core()
         except ReplayComplete as e:
             self._publish(ReplayEnd(str(e)))
             return False
@@ -275,6 +280,18 @@ class Core:
             self._publish(Notice(f"Transient read fault: {e}"))
         return True
 
+    def _watch_core(self) -> None:
+        """Publish a notice when the core's run state changes, with the fault on a lockup."""
+        with self._reading:
+            state = self.scraper.core_state()
+            fault_line = None
+            if state is CoreState.LOCKED_UP and state is not self._core_state:
+                with contextlib.suppress(FaultError):
+                    fault_line = summary(self.scraper.read_fault())
+        if (text := state_notice(self._core_state, state, fault_line)) is not None:
+            self._publish(Notice(text, is_fault=state is CoreState.LOCKED_UP))
+        self._core_state = state
+
     def _publish(self, item: Frame | Notice | Fatal | ReplayEnd) -> None:
         """
         Update the status and the last fault from ``item``, then put it on
@@ -284,7 +301,7 @@ class Core:
         match item:
             case Fatal(text):
                 self.status, self.last_fault = Status.LOST, text
-            case Notice(text):
+            case Notice(text, is_fault=True):
                 self.last_fault = text
             case ReplayEnd():
                 self.status = Status.ENDED

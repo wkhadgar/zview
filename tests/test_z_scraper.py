@@ -111,6 +111,7 @@ def _usage_scraper(elf_path, threads, before: dict[int, int], now: dict[int, int
 
     mock = MagicMock()
     mock.is_connected = True
+    mock.core_state.return_value = None
     mock.watermark_cache = {}
     scraper = ZScraper(mock, elf_path=elf_path)
     scraper.available["heaps"] = False
@@ -282,6 +283,7 @@ def _make_strike_scraper(elf_path):
 
     mock = MagicMock()
     mock.is_connected = True
+    mock.core_state.return_value = None
     mock.read8.side_effect = lambda address, amount=1: [0] * amount
     scraper = ZScraper(mock, elf_path=elf_path)
     scraper.available["heaps"] = False

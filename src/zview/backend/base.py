@@ -47,6 +47,15 @@ class ReplayError(Exception):
     """Base for replay errors."""
 
 
+class CoreState(enum.Enum):
+    """Whether the core runs, as the probe sees it."""
+
+    RUNNING = "running"
+    HALTED = "halted"
+    LOCKED_UP = "locked up"
+    RESET = "held in reset"
+
+
 @dataclass(frozen=True)
 class Location:
     """
@@ -369,6 +378,15 @@ class AbstractScraper(ABC):
 
     def end_batch(self):  # noqa: B027
         pass
+
+    def core_state(self) -> "CoreState | None":
+        """The core's run state, ``None`` where this backend cannot tell."""
+        return None
+
+    @property
+    def direct(self) -> "AbstractScraper":
+        """The scraper that reads the probe itself, past any recording of it."""
+        return self
 
     @abstractmethod
     def read_bytes(self, at: int, amount: int) -> bytes: ...
