@@ -24,6 +24,9 @@ KNOWN_COMMANDS = ("live", "record", "replay", "dump")
 PROBE_COMMANDS = ("live", "record")
 RUNNERS_NEEDING_TARGET = ("gdb", "jlink")
 
+# The recording bounds; record stops at the first one reached.
+BOUND_OPTIONS = ("duration", "frames")
+
 
 def _normalize_argv(argv: list[str]) -> list[str]:
     """Prepend ``live`` when ``argv`` does not start with a known command."""
@@ -155,7 +158,7 @@ def _recording(action: type[argparse.Action]) -> type[argparse.Action]:
     class Given(action):
         def __call__(self, parser, namespace, values, option_string=None):
             super().__call__(parser, namespace, values, option_string)
-            namespace.given = {*getattr(namespace, "given", ()), self.dest}
+            namespace.given = namespace.given | {self.dest}
 
     return Given
 
@@ -180,6 +183,7 @@ def register_commands(
         )
         for kind, action in list(parser._registries["action"].items()):
             parser.register("action", kind, _recording(action))
+        parser.set_defaults(given=frozenset())
         _add_profile(parser)
         return parser
 
@@ -200,9 +204,8 @@ def register_commands(
         metavar="FILE",
         help="Recording target path (.ndjson.gz).",
     )
-    bound = p_record.add_mutually_exclusive_group(required=True)
-    bound.add_argument("--duration", type=float, help="Recording bound, in seconds.")
-    bound.add_argument("--frames", type=int, help="Recording bound, in data frames.")
+    p_record.add_argument("--duration", type=float, help="Recording bound, in seconds.")
+    p_record.add_argument("--frames", type=int, help="Recording bound, in data frames.")
     _add_period(p_record)
     _add_selection(p_record)
 
@@ -326,6 +329,9 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
     if getattr(args, "period", 0) < 0:
         parser.error(f"{args.cmd}: --period must be >= 0.")
 
+    if args.cmd == "record" and args.duration is None and args.frames is None:
+        parser.error("record: requires --duration or --frames, typed or in a profile.")
+
     if getattr(args, "frames", None) is not None and args.frames < 1:
         parser.error(f"{args.cmd}: --frames must be >= 1.")
 
@@ -333,7 +339,7 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error(f"{args.cmd}: --usage-window must be from 1 to {USAGE_WINDOW_MAX}.")
 
     if args.cmd == "dump":
-        if args.input and {"runner", "runner_target"} & getattr(args, "given", set()):
+        if args.input and {"runner", "runner_target"} & args.given:
             parser.error("dump: --input is mutually exclusive with --runner/--runner-target.")
         if args.frame < 1:
             parser.error("dump: --frame must be >= 1.")
@@ -455,7 +461,19 @@ def _do_live(args) -> int:
     return 0
 
 
+def _bounds(args) -> str:
+    """Each recording bound set, marking the untyped ones, which came from the profile."""
+    bounds = [
+        f"--{dest} {getattr(args, dest):g}" + ("" if dest in args.given else " (profile)")
+        for dest in BOUND_OPTIONS
+        if getattr(args, dest) is not None
+    ]
+    return " or ".join(bounds) + (", the first reached" if len(bounds) > 1 else "")
+
+
 def _do_record(args) -> int:
+    if any(getattr(args, dest) is not None and dest not in args.given for dest in BOUND_OPTIONS):
+        print(f"record: stops at {_bounds(args)}", file=sys.stderr)
     backend = _probe(args).backend()
     captured = record_session(
         backend,

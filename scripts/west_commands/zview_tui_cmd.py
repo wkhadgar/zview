@@ -60,6 +60,7 @@ class ZViewCommand(WestCommand):
         live = self.commands["live"]._actions
         parser.set_defaults(
             cmd="live",
+            given=frozenset(),
             **{a.dest: a.default for a in live if a.default is not argparse.SUPPRESS},
         )
         return parser

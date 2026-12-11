@@ -334,7 +334,7 @@ west zview record -e build/zephyr/zephyr.elf -r jlink -t nRF5340_xxAA \
   -o capture.ndjson.gz --duration 30
 ```
 
-Bound the recording by either `--duration` (seconds) or `--frames` (number of data frames).
+Bound the recording by `--duration` (seconds), `--frames` (number of data frames), or both, and it stops at the first one reached.
 
 **Replay it later, no hardware needed:**
 

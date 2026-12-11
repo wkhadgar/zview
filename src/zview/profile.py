@@ -85,7 +85,7 @@ def apply(
         dest = key.replace("-", "_")
         if dest not in known:
             raise ProfileError(f"profile option '{key}': unknown option for zview")
-        elif dest not in actions or dest in getattr(args, "given", ()):
+        elif (dest not in actions) or (dest in args.given):
             continue
 
         value = _convert(actions[dest], key, value)

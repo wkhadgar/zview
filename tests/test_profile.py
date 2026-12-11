@@ -27,7 +27,13 @@ elf-file = "build/zephyr/zephyr.elf"
 [profile.probe]
 runner = "pyocd"
 runner-target = "rp2350"
+
+[profile.capped]
+duration = 30
+frames = 100
 """
+
+RECORD = ["record", *PROBE, "-o", "out.ndjson.gz", "--profile", "capped"]
 
 
 @pytest.fixture
@@ -65,6 +71,31 @@ def test_a_profiles_probe_is_no_conflict_for_a_replay_only_a_typed_one_is(worksp
     assert "mutually exclusive" in capsys.readouterr().err
 
 
+def test_a_profile_alone_bounds_a_recording_by_both_bounds(workspace):
+    args = cli._parse_args(RECORD)
+
+    assert (args.duration, args.frames) == (30.0, 100)
+
+
+def test_a_typed_bound_keeps_the_profiles_other_bound_and_says_so(workspace):
+    args = cli._parse_args([*RECORD, "--frames", "7"])
+
+    assert (args.duration, args.frames) == (30.0, 7)
+    assert cli._bounds(args) == "--duration 30 (profile) or --frames 7, the first reached"
+
+
+def test_a_single_bound_is_named_without_a_first_reached(workspace):
+    args = cli._parse_args(["record", *PROBE, "-o", "out.ndjson.gz", "--duration", "5"])
+
+    assert cli._bounds(args) == "--duration 5"
+
+
+def test_a_recording_with_no_bound_anywhere_is_refused(workspace, capsys):
+    with pytest.raises(SystemExit):
+        cli._parse_args(["record", *PROBE, "-o", "out.ndjson.gz"])
+    assert "requires --duration or --frames" in capsys.readouterr().err
+
+
 def test_a_profile_option_another_command_takes_is_skipped(workspace):
     args = cli._parse_args(["record", *PROBE, "-o", "out.ndjson.gz", "--frames", "1"])
 
@@ -83,7 +114,7 @@ def test_a_profile_the_file_lacks_is_refused_with_the_ones_it_has(workspace, cap
     with pytest.raises(SystemExit):
         cli._parse_args(["live", *PROBE, "--profile", "rig"])
 
-    assert "Available profiles: [bench, typo, paths, probe]." in capsys.readouterr().err
+    assert "Available profiles: [bench, typo, paths, probe, capped]." in capsys.readouterr().err
 
 
 def test_the_nearest_file_up_from_the_current_directory_wins(
