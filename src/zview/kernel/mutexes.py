@@ -58,12 +58,11 @@ class Mutexes(Group):
 
             mutexes[label] = MutexInfo(
                 name=label,
-                address=address,
+                location=session.elf.object_location(address),
                 lock_count=words[lock_count_idx],
                 owner_address=owner_address,
                 owner_name=(thread_names or {}).get(owner_address) if owner_address else None,
                 waiters=waiters,
-                decl_site=session.elf.decl_site(address),
             )
 
         return mutexes

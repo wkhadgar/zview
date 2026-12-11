@@ -82,13 +82,12 @@ class MemSlabs(Group):
 
             slabs[label] = MemSlabInfo(
                 name=label,
-                address=address,
+                location=session.elf.object_location(address),
                 num_blocks=words[blocks_idx],
                 block_size=words[size_idx],
                 num_used=words[used_idx],
                 max_used=max_used,
                 waiters=waiters,
-                decl_site=session.elf.decl_site(address),
             )
 
         return slabs

@@ -7,7 +7,7 @@ import curses
 import textwrap
 from typing import NamedTuple
 
-from zview.backend.base import ThreadInfo, ThreadRuntime
+from zview.backend.base import Location, ThreadInfo, ThreadRuntime
 from zview.frontend.tui.views.base import SpecialCode
 from zview.kinds.kind import Kind, Level
 
@@ -48,36 +48,37 @@ def _addstr_clipped(
 
 class SiteValue(NamedTuple):
     """
-    An info box value naming where its address comes from in the source.
+    An info box value naming where its location is in the source.
 
-    ``symbol`` prefixes the cell, for a value that already reads as a name.
+    The symbol prefixes the cell when ``is_symbol_shown``, for a value the row
+    does not already name.
     """
 
-    site: tuple[str, int] | None
-    address: int
-    symbol: str | None = None
+    location: Location
+    is_symbol_shown: bool = True
 
     # Path parts to show, widest first.
     _DEPTHS = (3, 2, 1)
 
     def render(self, width: int) -> str:
         """The widest form that fits ``width``, down to the address or the symbol alone."""
-        prefix = f"{self.symbol} " if self.symbol else ""
-        address = f"0x{self.address:08x}" if self.symbol else f"0x{self.address:X}"
+        symbol = self.location.symbol if self.is_symbol_shown else None
+        prefix = f"{symbol} " if symbol else ""
+        address = f"0x{self.location.address:08x}" if symbol else f"0x{self.location.address:X}"
 
-        if self.site is not None:
-            path, line = self.site
+        if self.location.site is not None:
+            path, line = self.location.site
             parts = path.split("/")
-            at = "@ " if self.symbol else ""
+            at = "@ " if symbol else ""
             for depth in self._DEPTHS:
                 text = f"{prefix}{at}{'/'.join(parts[-depth:])}:{line} ({address})"
                 if len(text) <= width:
                     return text
 
-        if not self.symbol:
+        if not symbol:
             return address
         named = f"{prefix}({address})"
-        return named if len(named) <= width else self.symbol
+        return named if len(named) <= width else symbol
 
 
 class TUIProgressBar:

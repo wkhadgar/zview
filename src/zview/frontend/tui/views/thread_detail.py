@@ -85,9 +85,9 @@ class ThreadDetailView(BaseStateView):
 
     def _entry_cell(self, thread: ThreadInfo) -> str | SiteValue:
         """The entry function, with the source site the ELF gives for it."""
-        if not thread.entry_point:
+        if thread.entry is None:
             return "-"
-        return SiteValue(thread.entry_site, thread.entry_point, thread.entry_symbol)
+        return SiteValue(thread.entry)
 
     def _draw_info_boxes(
         self, stdscr: curses.window, y: int, width: int, thread: ThreadInfo

@@ -5,7 +5,16 @@
 """``k_timer`` as a reader sees it."""
 
 from zview.backend.base import TimerInfo
-from zview.kinds.kind import FieldDoc, Kind, State, Unit, level, object_fields, waiters_text
+from zview.kinds.kind import (
+    FieldDoc,
+    Kind,
+    State,
+    Unit,
+    level,
+    location_fields,
+    object_fields,
+    waiters_text,
+)
 
 
 def _caption(info: TimerInfo) -> str:
@@ -44,19 +53,11 @@ class Timers(Kind):
             "it is 0 while a thread waits on the timer.",
             Unit.COUNT,
         ),
-        "expiry_fn": FieldDoc("The function it runs in ISR context on expiry.", Unit.ADDRESS),
-        "expiry_fn_symbol": FieldDoc("The expiry function's name, if the ELF knows."),
-        "stop_fn": FieldDoc("The function k_timer_stop runs.", Unit.ADDRESS),
-        "stop_fn_symbol": FieldDoc("The stop function's name, if the ELF knows."),
+        **location_fields("expiry_fn", "the function it runs in ISR context on expiry", "defined"),
+        **location_fields("stop_fn", "the function k_timer_stop runs", "defined"),
         "waiters": FieldDoc(
             "The thread waiting in k_timer_status_sync, if any. Null where the build's wait "
             "queue layout cannot be walked."
-        ),
-        "expiry_fn_site": FieldDoc(
-            "The source path and line the expiry function is defined at, if the ELF knows."
-        ),
-        "stop_fn_site": FieldDoc(
-            "The source path and line the stop function is defined at, if the ELF knows."
         ),
     }
 
@@ -70,7 +71,7 @@ class Timers(Kind):
     def dump(self, info: TimerInfo) -> str:
         running = "running" if info.is_running else "stopped"
         period = "oneshot" if info.is_oneshot else f"every {info.period_ticks}t"
-        expiry = info.expiry_fn_symbol or "-"
+        expiry = (info.expiry_fn and info.expiry_fn.symbol) or "-"
         return (
             f"tmr  {info.name:20s} {running} {period} status={info.status} "
             f"expiry={expiry} waiters={waiters_text(info.waiters)}"

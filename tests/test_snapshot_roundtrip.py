@@ -10,7 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from zview.backend.base import HeapInfo, MemSlabInfo, MsgqInfo, ThreadInfo, ThreadRuntime, WorkqInfo
+from zview.backend.base import (
+    HeapInfo,
+    Location,
+    MemSlabInfo,
+    MsgqInfo,
+    ThreadInfo,
+    ThreadRuntime,
+    WorkqInfo,
+)
 from zview.backend.replay import ReplayScraper
 from zview.frames import Fatal
 from zview.snapshot import dump_single_frame, record_session, serialize_frame
@@ -32,7 +40,7 @@ def test_serialize_frame_produces_json_safe_dict():
         stack_watermark_percent=25.0,
     )
     thread = ThreadInfo(
-        address=0x1000,
+        location=Location(0x1000),
         stack_start=0x2000,
         stack_size=400,
         name="main",
@@ -40,7 +48,7 @@ def test_serialize_frame_produces_json_safe_dict():
     )
     heap = HeapInfo(
         name="my_heap",
-        address=0x3000,
+        location=Location(0x3000),
         free_bytes=1024,
         allocated_bytes=512,
         max_allocated_bytes=800,
@@ -55,7 +63,11 @@ def test_serialize_frame_produces_json_safe_dict():
     restored = json.loads(serialized)
 
     assert restored["threads"][0]["name"] == "main"
-    assert restored["threads"][0]["address"] == 0x1000
+    assert restored["threads"][0]["location"] == {
+        "address": 0x1000,
+        "symbol": None,
+        "site": None,
+    }
     assert restored["threads"][0]["runtime"]["cpu"] == 1.0
     assert restored["heaps"][0]["free_bytes"] == 1024
     assert restored["heaps"][0]["chunks"] is None
@@ -64,17 +76,29 @@ def test_serialize_frame_produces_json_safe_dict():
 def test_serialize_frame_carries_every_object_group():
     frame = {
         "msgqs": [
-            MsgqInfo(name="q", address=0x4000, used_msgs=2, max_msgs=8, msg_size=16, waiters=())
+            MsgqInfo(
+                name="q",
+                location=Location(0x4000),
+                used_msgs=2,
+                max_msgs=8,
+                msg_size=16,
+                waiters=(),
+            )
         ],
         "mem_slabs": [
             MemSlabInfo(
-                name="slab", address=0x5000, num_blocks=8, block_size=64, num_used=3, waiters=()
+                name="slab",
+                location=Location(0x5000),
+                num_blocks=8,
+                block_size=64,
+                num_used=3,
+                waiters=(),
             )
         ],
         "workqs": [
             WorkqInfo(
                 name="bench_workq",
-                address=0x6000,
+                location=Location(0x6000),
                 flags=0b11,
                 pending=("trail_work (work_handler)",),
                 thread_name="bench_workq",
@@ -94,7 +118,7 @@ def test_serialize_frame_carries_every_object_group():
 def test_serialize_frame_keeps_runtime_key_as_none():
     """``runtime`` field stays present as null when no runtime data is set."""
     thread = ThreadInfo(
-        address=0x1000,
+        location=Location(0x1000),
         stack_start=0x2000,
         stack_size=400,
         name="probe",

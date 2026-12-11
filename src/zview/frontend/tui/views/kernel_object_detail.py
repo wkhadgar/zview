@@ -129,7 +129,7 @@ class KernelObjectDetailView(BaseStateView):
 
     def _site(self, obj) -> SiteValue:
         """The object's address, with the source site the ELF gives for it."""
-        return SiteValue(obj.decl_site, obj.address)
+        return SiteValue(obj.location, is_symbol_shown=False)
 
     def _panels(self, height: int, width: int, top: int) -> Panels:
         """

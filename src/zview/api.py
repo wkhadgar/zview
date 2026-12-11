@@ -8,6 +8,7 @@ zview's public surface for frontends outside this package.
 
 from zview.backend.base import (
     HeapInfo,
+    Location,
     MemSlabInfo,
     MsgqInfo,
     MutexInfo,
@@ -33,6 +34,7 @@ __all__ = [
     "Fatal",
     "Frame",
     "HeapInfo",
+    "Location",
     "MemSlabInfo",
     "MsgqInfo",
     "MutexInfo",

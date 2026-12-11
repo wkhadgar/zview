@@ -4,6 +4,7 @@
 
 import pytest
 
+from zview.backend.base import Location
 from zview.kernel.layout import KernelLayout
 from zview.kernel.msgqs import Msgqs
 from zview.kernel.session import Session
@@ -33,6 +34,9 @@ class FakeElf:
 
     def decl_site(self, address: int) -> None:
         return None
+
+    def object_location(self, address: int) -> Location:
+        return Location(address, None, self.decl_site(address))
 
 
 # Synthetic 24-byte k_msgq: wait_q (head, tail), msg_size, max_msgs,

@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from zview import cli
+from zview.backend.base import Location
 from zview.backend.image import ImageMismatch
 
 _TESTS_DIR = Path(__file__).parent
@@ -110,10 +111,14 @@ def test_dump_prints_a_semaphore_without_a_limit_or_an_init(monkeypatch, capsys)
     frame = {
         "semaphores": [
             SemaphoreInfo(
-                name="unbounded", address=0x1000, count=14, limit=0xFFFF_FFFF, waiters=()
+                name="unbounded",
+                location=Location(0x1000),
+                count=14,
+                limit=0xFFFF_FFFF,
+                waiters=(),
             ),
-            SemaphoreInfo(name="late", address=0x1010, count=0, limit=0, waiters=()),
-            SemaphoreInfo(name="bounded", address=0x1020, count=2, limit=4, waiters=()),
+            SemaphoreInfo(name="late", location=Location(0x1010), count=0, limit=0, waiters=()),
+            SemaphoreInfo(name="bounded", location=Location(0x1020), count=2, limit=4, waiters=()),
         ]
     }
     monkeypatch.setattr(cli, "dump_single_frame", lambda *a, **kw: frame)
@@ -159,7 +164,7 @@ def test_dump_prints_every_group_it_polled(monkeypatch, capsys):
         "heaps": [
             HeapInfo(
                 name="bench_heap",
-                address=0x5000,
+                location=Location(0x5000),
                 free_bytes=768,
                 allocated_bytes=768,
                 max_allocated_bytes=1536,
@@ -170,13 +175,18 @@ def test_dump_prints_every_group_it_polled(monkeypatch, capsys):
         ],
         "msgqs": [
             MsgqInfo(
-                name="bench_q", address=0x4000, used_msgs=8, max_msgs=8, msg_size=4, waiters=()
+                name="bench_q",
+                location=Location(0x4000),
+                used_msgs=8,
+                max_msgs=8,
+                msg_size=4,
+                waiters=(),
             )
         ],
         "mem_slabs": [
             MemSlabInfo(
                 name="bench_slab",
-                address=0x6000,
+                location=Location(0x6000),
                 num_blocks=8,
                 block_size=64,
                 num_used=6,
@@ -187,13 +197,13 @@ def test_dump_prints_every_group_it_polled(monkeypatch, capsys):
         "workqs": [
             WorkqInfo(
                 name="bench_workq",
-                address=0x7000,
+                location=Location(0x7000),
                 flags=0b11,
                 pending=("trail_work (work_handler)",),
                 thread_name="bench_workq",
                 waiters=(),
             ),
-            WorkqInfo(name="idle_q", address=0x7100, flags=0, waiters=None),
+            WorkqInfo(name="idle_q", location=Location(0x7100), flags=0, waiters=None),
         ],
     }
     monkeypatch.setattr(cli, "dump_single_frame", lambda *a, **kw: frame)

@@ -78,16 +78,26 @@ SUMMARY_FIELDS: dict[str, FieldDoc] = {
 }
 
 
+def location_fields(prefix: str, what: str, sited: str) -> dict[str, FieldDoc]:
+    """A ``Location``'s fields dotted under ``prefix``, for ``what`` it points at."""
+    return {
+        f"{prefix}.address": FieldDoc(f"Where {what} is in target memory.", Unit.ADDRESS),
+        f"{prefix}.symbol": FieldDoc(f"The symbol at {what}, if the ELF has one."),
+        f"{prefix}.site": FieldDoc(
+            f"The source path and line {what} is {sited} at, if the ELF knows."
+        ),
+    }
+
+
 def object_fields(struct: str) -> dict[str, FieldDoc]:
     """The fields every kernel object's row carries, for a ``struct`` such as ``k_sem``."""
     return {
         "name": FieldDoc(f"The {struct}'s symbol, with its index or address when it has several."),
-        "address": FieldDoc(f"Where the {struct} is in target memory.", Unit.ADDRESS),
+        **location_fields("location", f"the {struct}", "declared"),
         "waiters": FieldDoc(
             "The threads queued on it, in queue order. Null where the build's wait queue "
             "layout cannot be walked."
         ),
-        "decl_site": FieldDoc("The source path and line it is declared at, if the ELF knows."),
     }
 
 

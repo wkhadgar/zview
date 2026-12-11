@@ -5,14 +5,14 @@
 """Threads, which the thread views show rather than a table of objects."""
 
 from zview.backend.base import ThreadInfo
-from zview.kinds.kind import FieldDoc, Kind, State, Unit, level
+from zview.kinds.kind import FieldDoc, Kind, State, Unit, level, location_fields
 
 
 class Threads(Kind):
     key = "threads"
     info = ThreadInfo
     fields = {
-        "address": FieldDoc("Where the k_thread is in target memory.", Unit.ADDRESS),
+        **location_fields("location", "the k_thread", "declared"),
         "stack_start": FieldDoc(
             "The lowest address of its stack. Null without CONFIG_THREAD_STACK_INFO.",
             Unit.ADDRESS,
@@ -49,11 +49,7 @@ class Threads(Kind):
         "priority": FieldDoc("Its priority. Negative is cooperative, lower runs first."),
         "state": FieldDoc("Zephyr's raw thread state bits (_THREAD_* in kernel_structs.h)."),
         "user_options": FieldDoc("Its K_* option bits, such as K_FP_REGS."),
-        "entry_point": FieldDoc("Its entry function's address.", Unit.ADDRESS),
-        "entry_symbol": FieldDoc("Its entry function's name, if the ELF knows."),
-        "entry_site": FieldDoc(
-            "The source path and line its entry function is defined at, if the ELF knows."
-        ),
+        **location_fields("entry", "its entry function", "defined"),
         "is_idle": FieldDoc("The idle thread of a CPU. zview lists it nowhere."),
         "is_dead": FieldDoc(
             "It ended, by returning from its entry function or by an abort, a fatal error's "

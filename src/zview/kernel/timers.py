@@ -5,7 +5,6 @@
 """Zephyr ``k_timer`` group."""
 
 from zview.backend.base import TimerInfo
-from zview.backend.elf_inspector import ElfInspector
 from zview.kernel.compat import FieldTable
 from zview.kernel.group import Group
 from zview.kernel.object_names import label_instances
@@ -23,16 +22,6 @@ TIMER_FIELDS: FieldTable = {
     "timer_period": ((("k_timer", "period"),),),
     "timer_status": ((("k_timer", "status"),),),
 }
-
-
-def _function(
-    elf: ElfInspector, pointer: int
-) -> tuple[int | None, str | None, tuple[str, int] | None]:
-    """A function pointer, the symbol it names and its site, all ``None`` for a NULL one."""
-    if pointer == 0:
-        return None, None, None
-    # A Thumb code pointer has bit 0 set.
-    return pointer, elf.get_symbol_name_at(pointer & ~1), elf.function_site(pointer)
 
 
 class Timers(Group):
@@ -68,25 +57,16 @@ class Timers(Group):
                     thread_names,
                 )
 
-            expiry_fn, expiry_fn_symbol, expiry_fn_site = _function(
-                elf, words[layout.timer_expiry_fn // 4]
-            )
-            stop_fn, stop_fn_symbol, stop_fn_site = _function(elf, words[layout.timer_stop_fn // 4])
             period = layout.timer_period // 4
             timers[label] = TimerInfo(
                 name=label,
-                address=address,
+                location=elf.object_location(address),
                 is_running=words[layout.timer_timeout_node // 4] != 0,
                 period_ticks=words[period] | (words[period + 1] << 32),
                 status=words[layout.timer_status // 4],
-                expiry_fn=expiry_fn,
-                expiry_fn_symbol=expiry_fn_symbol,
-                stop_fn=stop_fn,
-                stop_fn_symbol=stop_fn_symbol,
+                expiry_fn=elf.function_location(words[layout.timer_expiry_fn // 4]),
+                stop_fn=elf.function_location(words[layout.timer_stop_fn // 4]),
                 waiters=waiters,
-                decl_site=elf.decl_site(address),
-                expiry_fn_site=expiry_fn_site,
-                stop_fn_site=stop_fn_site,
             )
 
         return timers

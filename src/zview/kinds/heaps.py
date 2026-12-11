@@ -31,7 +31,7 @@ class Heaps(Kind):
     info = HeapInfo
     fields = {
         **object_fields("k_heap"),
-        "address": FieldDoc("Where its z_heap is in target memory.", Unit.ADDRESS),
+        "location.address": FieldDoc("Where its z_heap is in target memory.", Unit.ADDRESS),
         "free_bytes": FieldDoc("Free bytes, chunk headers left out.", Unit.BYTES),
         "allocated_bytes": FieldDoc("Allocated bytes, chunk headers left out.", Unit.BYTES),
         "max_allocated_bytes": FieldDoc(

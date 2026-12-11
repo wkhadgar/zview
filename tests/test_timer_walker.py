@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from zview.backend.base import Location
 from zview.kernel.layout import KernelLayout
 from zview.kernel.session import Session
 from zview.kernel.timers import Timers
@@ -36,6 +37,15 @@ class FakeElf:
 
     def decl_site(self, address: int) -> None:
         return None
+
+    def object_location(self, address: int) -> Location:
+        return Location(address, self.get_symbol_name_at(address), self.decl_site(address))
+
+    def function_location(self, pointer: int) -> Location | None:
+        if pointer == 0:
+            return None
+        # A Thumb code pointer has bit 0 set.
+        return Location(pointer, self.get_symbol_name_at(pointer & ~1), self.function_site(pointer))
 
 
 # The bench's 56-byte k_timer: the timeout node at 0, wait_q at 24, expiry_fn at
@@ -87,10 +97,10 @@ def test_the_period_takes_both_words_of_its_ticks():
 def test_an_expiry_fn_is_named_without_its_thumb_bit():
     info = _walk(_timer_words(0x2000, {32: 0x6C9}), FakeElf({0x6C8: "tick_expiry"}))["bench_tick"]
 
-    assert (info.expiry_fn, info.expiry_fn_symbol) == (0x6C9, "tick_expiry")
+    assert (info.expiry_fn.address, info.expiry_fn.symbol) == (0x6C9, "tick_expiry")
 
 
 def test_a_null_stop_fn_has_no_symbol():
     info = _walk(_timer_words(0x2000, {}))["bench_tick"]
 
-    assert (info.stop_fn, info.stop_fn_symbol) == (None, None)
+    assert info.stop_fn is None

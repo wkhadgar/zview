@@ -5,7 +5,7 @@
 import curses
 from dataclasses import replace
 
-from zview.backend.base import ThreadInfo, ThreadRuntime
+from zview.backend.base import Location, ThreadInfo, ThreadRuntime
 from zview.frontend.tui.views.base import (
     DETAIL_KEYS,
     INVERT_KEYS,
@@ -159,7 +159,7 @@ class ThreadListView(BaseStateView):
         aggregate_cpu = _total([r.cpu_normalized for r in runtimes])
 
         all_threads_info = ThreadInfo(
-            address=0,
+            location=Location(0),
             stack_start=0,
             stack_size=stack_size_sum,
             name="All Threads".center(thread_column_width - 1),

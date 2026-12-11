@@ -23,6 +23,8 @@ from typing import Literal
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
 
+from zview.backend.base import Location
+
 # HMAC key derived from the user's home directory: machine-specific, makes
 # tampered cache files detectable across machines.
 _CACHE_HMAC_KEY = hashlib.sha256(str(Path.home()).encode()).digest()
@@ -640,16 +642,22 @@ class ElfInspector:
         Keys are stored with the Thumb bit cleared (Cortex-M function symbols
         carry an odd ``st_value`` which would otherwise miss every lookup).
         ARM mapping symbols (``$t``/``$a``/``$d``/``$x``) are skipped so they
-        don't shadow real function symbols at the same address.
+        don't shadow real function symbols at the same address, and a sized
+        symbol wins over a zero-size one such as a linker section marker.
         """
         cache = getattr(self, "_address_to_symbol", None)
         if cache is None:
             cache = {}
-            for name, addrs in self._symbols_address.items():
-                if name.startswith("$"):
-                    continue
-                for a in addrs:
-                    cache.setdefault(a & ~1, name)
+            entries = [
+                (name, address, size)
+                for name, addrs in self._symbols_address.items()
+                if not name.startswith("$")
+                for address, size in zip(addrs, self._symbols_size[name], strict=True)
+            ]
+            for is_sized in (True, False):
+                for name, address, size in entries:
+                    if bool(size) == is_sized:
+                        cache.setdefault(address & ~1, name)
             self._address_to_symbol = cache
         return cache.get(addr & ~1)
 
@@ -726,6 +734,19 @@ class ElfInspector:
         if not address:
             return None
         return self._resolve_site(self._function_sites.get(address & ~1))
+
+    def object_location(self, address: int) -> Location:
+        """The object at ``address``: its symbol and where it is declared, as far as known."""
+        return Location(address, self.get_symbol_name_at(address), self.decl_site(address))
+
+    def function_location(self, pointer: int) -> Location | None:
+        """
+        The function a code pointer calls, or ``None`` for a NULL one. The
+        address is the pointer as read, its Thumb bit set.
+        """
+        if pointer == 0:
+            return None
+        return Location(pointer, self.get_symbol_name_at(pointer & ~1), self.function_site(pointer))
 
     def _resolve_site(self, site: tuple[int, int, int] | None) -> tuple[str, int] | None:
         """Turn a stored ``(file index, line, CU offset)`` into a path and a line."""

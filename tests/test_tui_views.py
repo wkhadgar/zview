@@ -177,7 +177,7 @@ def test_compute_flex_widths_empty_items_is_safe():
 
 import curses  # noqa: E402
 
-from zview.backend.base import ThreadInfo  # noqa: E402
+from zview.backend.base import Location, ThreadInfo  # noqa: E402
 from zview.frames import Frame, FrameHistory  # noqa: E402
 from zview.frontend.tui.views.base import SpecialCode, ZViewState  # noqa: E402
 
@@ -189,7 +189,9 @@ def _frames(**groups) -> FrameHistory:
 
 
 def _make_thread(name: str, addr: int = 0x1000) -> ThreadInfo:
-    return ThreadInfo(address=addr, stack_start=0, stack_size=1024, name=name, runtime=None)
+    return ThreadInfo(
+        location=Location(addr), stack_start=0, stack_size=1024, name=name, runtime=None
+    )
 
 
 def test_thread_list_handle_input_arrow_keys_move_cursor(controller, theme):
@@ -326,7 +328,11 @@ def test_thread_detail_history_never_exceeds_the_graph_columns(controller, theme
         stack_watermark_percent=25.0,
     )
     thread = ThreadInfo(
-        address=0x1000, stack_start=0x2000, stack_size=512, name="worker", runtime=runtime
+        location=Location(0x1000),
+        stack_start=0x2000,
+        stack_size=512,
+        name="worker",
+        runtime=runtime,
     )
     controller.core.frames = FrameHistory()
     for _ in range(80):
@@ -352,7 +358,7 @@ def test_thread_detail_graphs_take_one_sample_per_frame(controller, theme):
     from zview.backend.base import ThreadInfo, ThreadRuntime
 
     runtime = ThreadRuntime(10.0, 5.0, True, 64, 25.0)
-    thread = ThreadInfo(0x1000, 0x2000, 512, "worker", runtime)
+    thread = ThreadInfo(Location(0x1000), 0x2000, 512, "worker", runtime)
     controller.core.frames = _frames(threads=[thread])
     controller.detailing_thread = "worker"
     controller.min_dimensions = (14, 85)
@@ -388,7 +394,11 @@ def _unmeasured_thread() -> ThreadInfo:
         stack_watermark_percent=None,
     )
     return ThreadInfo(
-        address=0x1000, stack_start=0x2000, stack_size=512, name="worker", runtime=runtime
+        location=Location(0x1000),
+        stack_start=0x2000,
+        stack_size=512,
+        name="worker",
+        runtime=runtime,
     )
 
 
@@ -466,7 +476,7 @@ def test_the_all_threads_row_sums_only_the_threads_read(controller, theme):
             stack_watermark=64,
             stack_watermark_percent=25.0,
         )
-        return ThreadInfo(address, 0x2000, 512, name, runtime)
+        return ThreadInfo(Location(address), 0x2000, 512, name, runtime)
 
     controller.core.frames = _frames(
         threads=[thread("main", 0x1000, 30.0), thread("worker", 0x2000, 70.0)]

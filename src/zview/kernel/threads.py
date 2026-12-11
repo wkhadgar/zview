@@ -172,7 +172,7 @@ def walk_thread_list(
                 thread_name = f"{thread_name} @ 0x{thread_ptr:X}"
 
         threads[thread_name] = ThreadInfo(
-            thread_ptr,
+            elf.object_location(thread_ptr),
             _word_at(thread_struct_words, layout.stack_start),
             _word_at(thread_struct_words, layout.stack_size),
             thread_name,
@@ -234,7 +234,7 @@ def walk_static_threads(
             name = f"{name} @ 0x{address:X}"
 
         threads[name] = ThreadInfo(
-            address,
+            elf.object_location(address),
             _word_at(words, layout.stack_start),
             _word_at(words, layout.stack_size),
             name,
@@ -320,7 +320,6 @@ class Threads(Group):
         self.usage_window = 1
         self._window: deque[dict[int, int]] = deque(maxlen=USAGE_WINDOW_MAX)
         self._entries: dict[int, int] = {}
-        self._symbols: dict[int, str | None] = {}
         self._cpu_usage_address = 0
         self._usage_stamps: tuple[int, ...] = ()
         # The metadata members wider than a byte, and the byte order they are in.
@@ -582,9 +581,7 @@ class Threads(Group):
             "priority": None,
             "state": None,
             "user_options": None,
-            "entry_point": None,
-            "entry_symbol": None,
-            "entry_site": None,
+            "entry": None,
         }
         try:
             meta.update(
@@ -600,9 +597,7 @@ class Threads(Group):
         except Exception as e:
             raise RuntimeError(f"Error polling metadata for {thread.name}: {e}") from e
         if entry is not None:
-            meta["entry_point"] = entry
-            meta["entry_symbol"] = self._entry_symbol(session.elf, entry)
-            meta["entry_site"] = session.elf.function_site(entry)
+            meta["entry"] = session.elf.function_location(entry)
         return meta
 
     def _read_meta_span(self, session: Session, thread: ThreadInfo) -> dict:
@@ -650,20 +645,6 @@ class Threads(Group):
         self._entries[thread.address] = entry
         return entry
 
-    def _entry_symbol(self, elf: ElfInspector, addr: int) -> str | None:
-        """Cache-backed reverse symbol lookup for a function pointer."""
-        if addr == 0:
-            return None
-        if addr in self._symbols:
-            return self._symbols[addr]
-        # Thumb code pointers have bit 0 set; mask before lookup.
-        try:
-            sym = elf.get_symbol_name_at(addr & ~1)
-        except Exception:
-            sym = None
-        self._symbols[addr] = sym
-        return sym
-
     def _finalize(
         self,
         session: Session,
@@ -702,7 +683,7 @@ class Threads(Group):
             )
             meta = data.get("meta") or {}
             info = ThreadInfo(
-                address=data["info"].address,
+                location=data["info"].location,
                 stack_start=data["info"].stack_start,
                 stack_size=data["info"].stack_size,
                 name=data["info"].name,
@@ -710,9 +691,7 @@ class Threads(Group):
                 priority=meta.get("priority"),
                 state=meta.get("state"),
                 user_options=meta.get("user_options"),
-                entry_point=meta.get("entry_point"),
-                entry_symbol=meta.get("entry_symbol"),
-                entry_site=meta.get("entry_site"),
+                entry=meta.get("entry"),
                 is_idle=data["info"].address in self.idle_addresses,
             )
             if (info.state or 0) & _THREAD_DEAD:
