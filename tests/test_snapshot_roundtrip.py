@@ -67,6 +67,7 @@ def test_serialize_frame_produces_json_safe_dict():
         "address": 0x1000,
         "symbol": None,
         "site": None,
+        "offset": 0,
     }
     assert restored["threads"][0]["runtime"]["cpu"] == 1.0
     assert restored["heaps"][0]["free_bytes"] == 1024

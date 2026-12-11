@@ -237,7 +237,7 @@ class ZScraper:
 
         with self._direct_batch() as probe:
             words = probe.read32(fault.FAULT_STATUS, fault.FAULT_STATUS_WORDS)
-        return fault.decode(words)
+        return fault.decode(words, self._elf_inspector.locate)
 
     @contextlib.contextmanager
     def _direct_batch(self):
