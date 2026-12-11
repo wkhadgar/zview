@@ -26,6 +26,11 @@ SOURCES = {
 }
 
 
+def typed_sources(args: argparse.Namespace) -> set[str]:
+    """The sources the command line picked, with a value or bare."""
+    return {side for side, dests in SOURCES.items() if dests & args.given}
+
+
 # The value of a bare -i or -r: that option as the profile gives it.
 FROM_PROFILE = object()
 
@@ -93,11 +98,10 @@ def apply(
     """
     actions = {action.dest: action for action in commands[args.cmd]._actions}
     known = {action.dest for parser in commands.values() for action in parser._actions}
-    given = args.given
-    typed = {dest for dest in given if getattr(args, dest) is not FROM_PROFILE}
+    typed = {dest for dest in args.given if getattr(args, dest) is not FROM_PROFILE}
 
     sides = SOURCES if all(side in actions for side in SOURCES) else {}
-    picked = {side for side, dests in sides.items() if dests & given}
+    picked = typed_sources(args) & sides.keys()
     held = {
         side: {key: value for key, value in profile.items() if key.replace("-", "_") in dests}
         for side, dests in sides.items()

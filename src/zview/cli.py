@@ -21,7 +21,13 @@ from zview.target import AVAILABLE_RUNNERS, CLOCKED_RUNNERS, Target
 logger = logging.getLogger("zview.cli")
 
 KNOWN_COMMANDS = ("live", "record", "replay", "dump")
-PROBE_COMMANDS = ("live", "record")
+# The sources of ``profile.SOURCES`` each command reads from.
+COMMAND_SOURCES = {
+    "live": {"runner"},
+    "record": {"runner"},
+    "replay": {"input"},
+    "dump": {"runner", "input"},
+}
 RUNNERS_NEEDING_TARGET = ("gdb", "jlink")
 
 # The recording bounds; record stops at the first one reached.
@@ -271,10 +277,8 @@ def register_commands(
 
 def _wants_runner(args: argparse.Namespace) -> bool:
     """True when ``args`` attaches to a probe."""
-    if args.cmd == "dump":
-        return args.input is None
-
-    return args.cmd in PROBE_COMMANDS
+    sources = COMMAND_SOURCES[args.cmd]
+    return "runner" in sources and not ("input" in sources and args.input)
 
 
 def needs_build_dir(args: argparse.Namespace) -> bool:
@@ -323,6 +327,12 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
                 f"{args.cmd}: a bare --{dest.replace('_', '-')} needs a profile that gives it."
             )
 
+    if len(profile.typed_sources(args)) > 1:
+        probe = ", ".join(
+            f"--{dest.replace('_', '-')}" for dest in sorted(profile.SOURCES["runner"])
+        )
+        parser.error(f"{args.cmd}: --input is mutually exclusive with {probe}.")
+
     if args.cmd == "replay" and args.input is None:
         parser.error("replay: requires --input, typed or in a profile.")
 
@@ -332,7 +342,7 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
     wants_runner = _wants_runner(args)
     probe_unset = wants_runner and (args.runner is None or args.runner_target is None)
     if probe_unset and args.build_dir is None:
-        recording = {"dump": "--input FILE, or "}.get(args.cmd, "")
+        recording = "--input FILE, or " if "input" in COMMAND_SOURCES[args.cmd] else ""
         parser.error(
             f"{args.cmd}: requires {recording}--runner and --runner-target, or --build-dir."
         )
@@ -357,11 +367,8 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
     if not 1 <= getattr(args, "usage_window", 1) <= USAGE_WINDOW_MAX:
         parser.error(f"{args.cmd}: --usage-window must be from 1 to {USAGE_WINDOW_MAX}.")
 
-    if args.cmd == "dump":
-        if args.input and {"runner", "runner_target"} & args.given:
-            parser.error("dump: --input is mutually exclusive with --runner/--runner-target.")
-        if args.frame < 1:
-            parser.error("dump: --frame must be >= 1.")
+    if args.cmd == "dump" and args.frame < 1:
+        parser.error("dump: --frame must be >= 1.")
 
 
 def _build_parser(
@@ -386,21 +393,34 @@ def _parse_args(
 ) -> argparse.Namespace:
     parser, commands = _build_parser(prog=prog, subcommand_epilogs=subcommand_epilogs)
     args = parser.parse_args(argv)
+    resolve(parser, args, commands, warn=_warn)
+    return args
 
+
+def resolve(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    commands: dict[str, argparse.ArgumentParser] | None = None,
+    *,
+    warn: Callable[[str], None],
+    find_build_dir: Callable[[argparse.Namespace], str] | None = None,
+) -> None:
+    """
+    Fill ``args`` from its profile, when ``commands`` is given, and from its build
+    directory, found by ``find_build_dir`` when unset, then check it. Calls
+    ``parser.error()`` on a bad argument.
+    """
     try:
-        apply_profile(args, commands)
-    except profile.ProfileError as e:
+        if commands is not None:
+            apply_profile(args, commands)
+        if find_build_dir is not None and args.build_dir is None and needs_build_dir(args):
+            args.build_dir = find_build_dir(args)
+        if args.build_dir is not None:
+            fill_from_build_dir(args, warn=warn)
+    except (profile.ProfileError, BuildDirError) as e:
         parser.error(str(e))
 
-    if args.build_dir is not None:
-        try:
-            fill_from_build_dir(args, warn=_warn)
-        except BuildDirError as e:
-            parser.error(str(e))
-
     validate_args(parser, args)
-
-    return args
 
 
 def _warn(message: str) -> None:
@@ -451,15 +471,9 @@ def target_from_args(
     the selection ``--match`` gives. Calls ``parser.error()`` on a bad argument.
     """
     args.cmd = "replay" if args.input else "live"
-    if args.input and (args.runner or args.runner_target):
-        parser.error("--input is mutually exclusive with --runner/--runner-target.")
-
-    if args.build_dir is not None:
-        try:
-            fill_from_build_dir(args, warn=_warn)
-        except BuildDirError as e:
-            parser.error(str(e))
-    validate_args(parser, args)
+    # With no profile, every option set was typed.
+    args.given = frozenset(dest for dest, value in vars(args).items() if value is not None)
+    resolve(parser, args, warn=_warn)
 
     try:
         selection = None if args.match is None else _selection(args)

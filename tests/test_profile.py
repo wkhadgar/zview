@@ -115,6 +115,12 @@ def test_a_profiles_probe_is_no_conflict_for_a_replay_only_a_typed_one_is(worksp
     assert "mutually exclusive" in capsys.readouterr().err
 
 
+def test_any_typed_probe_option_beside_a_recording_is_refused(workspace, capsys):
+    with pytest.raises(SystemExit):
+        cli._parse_args(["dump", "-e", "zephyr.elf", "-i", "rec.ndjson.gz", "--frequency", "4M"])
+    assert "mutually exclusive" in capsys.readouterr().err
+
+
 def test_a_profile_alone_bounds_a_recording_by_both_bounds(workspace):
     args = cli._parse_args(RECORD)
 
