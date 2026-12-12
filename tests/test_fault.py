@@ -10,12 +10,17 @@ from zview.backend.base import CoreState, Location
 from zview.kernel.fault import (
     BFARVALID,
     MMARVALID,
+    XPSR_THUMB,
+    CoreRegisters,
+    ExceptionFrame,
     FaultError,
     decode,
     state_notice,
     summary,
 )
 from zview.orchestrator import ZScraper
+
+CODE = range(0x1000, 0x2000)
 
 MPU_DATA = 1 << 1
 PRECISE_BUS = 1 << 9
@@ -96,3 +101,72 @@ def test_a_lockup_without_fault_registers_is_still_told():
 
 def test_a_core_that_runs_after_a_halt_says_so():
     assert state_notice(CoreState.HALTED, CoreState.RUNNING, None) == "the core runs again"
+
+
+def _frame(pc: int = 0x1100, lr: int = 0, xpsr: int = XPSR_THUMB) -> ExceptionFrame:
+    return ExceptionFrame(0x2000_0000, 0, 0, 0, 0, 0, Location(lr), Location(pc), xpsr)
+
+
+@pytest.mark.parametrize(
+    ("frame", "is_stacked"),
+    [
+        (_frame(), True),
+        (_frame(lr=0xFFFF_FFFD), True),
+        (_frame(xpsr=0), False),
+        (_frame(pc=0x1101), False),
+        (_frame(pc=0x3000), False),
+    ],
+    ids=["thread entry", "nested exception", "no thumb bit", "odd pc", "pc out of code"],
+)
+def test_a_frame_counts_only_as_the_core_stacks_one(frame, is_stacked):
+    assert frame.is_stacked(lambda at: at in CODE) is is_stacked
+
+
+def _halted_scraper(words: list[int]) -> ZScraper:
+    scraper = object.__new__(ZScraper)
+    scraper._elf_inspector = MagicMock()
+    scraper._elf_inspector.locate = Location
+    scraper._elf_inspector.locate_return = Location
+    scraper._elf_inspector.containing_function = lambda at: ("f", 0x1000) if at in CODE else None
+    scraper._m_scraper = MagicMock()
+    scraper._m_scraper.direct.read32.return_value = words
+    return scraper
+
+
+def _registers(symbol: str) -> CoreRegisters:
+    pc = Location(0x1200, symbol)
+    return CoreRegisters(0, 0, 0x2000_1000, Location(0), pc, XPSR_THUMB, 0x2000_1000, 0x2000_2000)
+
+
+def test_a_frame_is_read_at_the_psp_of_a_core_halted_in_the_fatal_path():
+    scraper = _halted_scraper([1, 2, 3, 4, 12, 0, 0x1100, XPSR_THUMB])
+
+    frame = scraper.read_exception_frame(_registers("arch_system_halt"))
+
+    scraper._m_scraper.direct.read32.assert_called_once_with(0x2000_2000, 8)
+    assert (frame.address, frame.r0, frame.pc) == (0x2000_2000, 1, Location(0x1100))
+
+
+def test_no_frame_is_read_outside_the_fatal_path():
+    scraper = _halted_scraper([])
+
+    assert scraper.read_exception_frame(_registers("idle")) is None
+    scraper._m_scraper.direct.read32.assert_not_called()
+
+
+def test_words_at_the_psp_that_are_no_frame_give_none():
+    scraper = _halted_scraper([0] * 8)
+
+    assert scraper.read_exception_frame(_registers("z_fatal_error")) is None
+
+
+def test_a_core_zview_halted_runs_again_before_the_probe_lets_go():
+    scraper = object.__new__(ZScraper)
+    scraper._m_scraper = MagicMock()
+    scraper.is_held = False
+    scraper.halt()
+
+    scraper.release()
+
+    scraper._m_scraper.direct.resume.assert_called_once()
+    assert not scraper.is_held

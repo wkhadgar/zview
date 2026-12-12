@@ -17,6 +17,7 @@ def _core() -> Core:
     scraper.selection = Selection()
     scraper.read_frame.return_value = {"threads": []}
     scraper.core_state.return_value = None
+    scraper.is_held = False
     return Core(scraper)
 
 

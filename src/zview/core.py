@@ -15,7 +15,14 @@ from dataclasses import dataclass
 from zview.backend.base import CoreState
 from zview.backend.replay import ReplayComplete
 from zview.frames import Fatal, Frame, FrameHistory, Notice, ReplayEnd
-from zview.kernel.fault import FaultError, FaultStatus, state_notice, summary
+from zview.kernel.fault import (
+    CoreRegisters,
+    ExceptionFrame,
+    FaultError,
+    FaultStatus,
+    state_notice,
+    summary,
+)
 from zview.kernel.group import BrokenFrame
 from zview.kernel.symbols import SymbolError
 from zview.kernel.threads import USAGE_WINDOW_MAX
@@ -140,7 +147,7 @@ class Core:
         self.status = Status.POLLING
         while not self._stop.is_set() and (frames is None or self._frames_read < frames):
             started = time.perf_counter()
-            if not self._read():
+            if not self.is_halted and not self._read():
                 break
             # Sleep only the remainder of the period, so the poll cadence tracks
             # the requested period instead of period-plus-read-time. When the
@@ -227,6 +234,41 @@ class Core:
             raise FaultError("A recording holds only the reads it was made with: no fault status.")
         with self._reading:
             return self.scraper.read_fault()
+
+    @property
+    def is_halted(self) -> bool:
+        """The core is held halted by ``halt``; the poll reads no frame until ``resume``."""
+        return self.scraper.is_held
+
+    def halt(self) -> None:
+        """
+        Stop the core until ``resume``, between the poll's frames. Raises
+        ``ProbeUnsupported`` on a recording or a backend that cannot halt.
+        """
+        with self._reading:
+            self.scraper.halt()
+
+    def resume(self) -> None:
+        """Let the core run again after a ``halt``, and the poll read frames."""
+        with self._reading:
+            self.scraper.resume()
+
+    def read_registers(self) -> CoreRegisters:
+        """The core registers of the core ``halt`` holds. Raises ``FaultError`` when not halted."""
+        if not self.is_halted:
+            raise FaultError("The core runs: halt it to read its registers.")
+        with self._reading:
+            return self.scraper.read_registers()
+
+    def read_exception_frame(self, registers: CoreRegisters) -> ExceptionFrame | None:
+        """
+        The faulting thread's exception frame, when ``registers`` show the core
+        halted in Zephyr's fatal error path. Raises ``FaultError`` when not halted.
+        """
+        if not self.is_halted:
+            raise FaultError("The core runs: halt it to read its exception frame.")
+        with self._reading:
+            return self.scraper.read_exception_frame(registers)
 
     def refresh(self) -> None:
         """Find the target's rows again, and clear the baselines the next frame seeds."""

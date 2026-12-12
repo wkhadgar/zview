@@ -43,6 +43,10 @@ class ProbeReadMalformed(ProbeReadFailure):
     """Probe returned an undecodable response to a memory read."""
 
 
+class ProbeUnsupported(ProbeError):
+    """The backend cannot do what was asked of it."""
+
+
 class ReplayError(Exception):
     """Base for replay errors."""
 
@@ -384,6 +388,18 @@ class AbstractScraper(ABC):
     def core_state(self) -> "CoreState | None":
         """The core's run state, ``None`` where this backend cannot tell."""
         return None
+
+    def halt(self) -> None:
+        """Stop the core until ``resume``."""
+        raise ProbeUnsupported(f"{type(self).__name__} cannot halt the core.")
+
+    def resume(self) -> None:
+        """Let the core run again after a ``halt``."""
+        raise ProbeUnsupported(f"{type(self).__name__} cannot resume the core.")
+
+    def read_core_registers(self, names: Sequence[str]) -> list[int]:
+        """The value of each core register in ``names``, read while halted."""
+        raise ProbeUnsupported(f"{type(self).__name__} cannot read core registers.")
 
     @property
     def direct(self) -> "AbstractScraper":

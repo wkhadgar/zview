@@ -2,7 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Cortex-M fault status registers: where they are, and what their bits say."""
+"""
+The Cortex-M fault status registers, where they are and what their bits say,
+and the core registers and exception frame read on a halt.
+"""
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -49,8 +52,59 @@ HFSR_CAUSES = (
 )
 
 
+# The core registers read on a halt, as CoreRegisters holds them.
+REGISTER_NAMES = ("r0", "r1", "sp", "lr", "pc", "xpsr", "msp", "psp")
+
+# The words an exception stacks on entry, from the stack pointer up: r0 to r3, r12, lr, pc, xPSR.
+EXCEPTION_FRAME_WORDS = 8
+
+# The xPSR bit that marks Thumb state, set in every frame a Cortex-M stacks.
+XPSR_THUMB = 1 << 24
+
+# Zephyr's fatal error path: a core halted in it has the faulting thread's
+# exception frame still at its PSP.
+FATAL_PATH = frozenset({"z_fatal_error", "k_sys_fatal_error_handler", "arch_system_halt"})
+
+
 class FaultError(ValueError):
     """A fault status that cannot be read: on a recording, or a core without the registers."""
+
+
+@dataclass(frozen=True)
+class CoreRegisters:
+    """The core registers of a halted core, its ``pc`` and ``lr`` placed in the ELF."""
+
+    r0: int
+    r1: int
+    sp: int
+    lr: Location
+    pc: Location
+    xpsr: int
+    msp: int
+    psp: int
+
+
+@dataclass(frozen=True)
+class ExceptionFrame:
+    """The registers an exception stacked at ``address``: where the code ran when it was taken."""
+
+    address: int
+    r0: int
+    r1: int
+    r2: int
+    r3: int
+    r12: int
+    lr: Location
+    pc: Location
+    xpsr: int
+
+    def is_stacked(self, is_code: Callable[[int], bool]) -> bool:
+        """
+        Whether the core stacked these words, as far as their values tell.
+        ``is_code`` says whether an address is in a function of the ELF.
+        """
+        pc = self.pc.address
+        return bool(self.xpsr & XPSR_THUMB) and pc & 1 == 0 and is_code(pc)
 
 
 @dataclass(frozen=True)

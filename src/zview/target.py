@@ -145,3 +145,4 @@ class Target:
                 yield core
             finally:
                 core.stop()
+                scraper.release()

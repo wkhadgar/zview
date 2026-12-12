@@ -40,4 +40,5 @@ def app() -> ZView:
     scraper.selection = Selection()
     scraper.groups = {"threads": MagicMock()}
     scraper.waitq_flavor = "simple"
+    scraper.is_held = False
     return ZView(Core(scraper), MagicMock(), theme=ZViewTUIAttributes.create_mono())

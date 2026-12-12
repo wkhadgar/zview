@@ -15,6 +15,7 @@ from zview.backend.base import (
     ProbeReadError,
     ProbeReadMalformed,
     ProbeReadTimeout,
+    ProbeUnsupported,
     ThreadInfo,
 )
 from zview.backend.gdb import GDBScraper
@@ -448,6 +449,43 @@ def _make_gdb_with_mock_sock() -> GDBScraper:
     scraper = GDBScraper("localhost:1234")
     scraper.sock = MagicMock()
     return scraper
+
+
+def test_gdb_numbers_registers_through_includes_and_regnums():
+    """Each register takes the number after the last, unless it gives a regnum, across includes."""
+    files = {
+        "target.xml": '<target><xi:include href="core.xml"/><xi:include href="sys.xml"/></target>',
+        "core.xml": '<feature><reg name="r0" bitsize="32"/><reg name="pc" bitsize="32"/>'
+        '<reg name="xpsr" bitsize="32" regnum="25"/></feature>',
+        "sys.xml": '<feature><reg name="msp" bitsize="32"/></feature>',
+    }
+    scraper = _make_gdb_with_mock_sock()
+    scraper._read_features = files.__getitem__
+
+    assert scraper._numbers() == {"r0": 0, "pc": 1, "xpsr": 25, "msp": 26}
+
+
+def test_gdb_without_a_target_description_uses_the_classic_arm_numbers():
+    scraper = _make_gdb_with_mock_sock()
+    scraper._read_features = lambda annex: ""
+
+    assert (scraper._numbers()["pc"], scraper._numbers()["xpsr"]) == (15, 25)
+    with pytest.raises(ProbeUnsupported, match="no register msp"):
+        scraper.read_core_registers(["msp"])
+
+
+def test_gdb_keeps_a_halted_core_stopped_through_a_batch():
+    scraper = _make_gdb_with_mock_sock()
+    scraper._is_running = True
+    with patch.object(GDBScraper, "_read_response", return_value=b"T05"):
+        scraper.halt()
+    scraper.sock.sendall.reset_mock()
+
+    scraper.begin_batch()
+    scraper.end_batch()
+
+    scraper.sock.sendall.assert_not_called()
+    assert not scraper._is_running
 
 
 def test_read_mem_raw_timeout_raises_probe_read_timeout():

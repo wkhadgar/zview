@@ -11,7 +11,7 @@ from zview.backend.base import AbstractScraper, CoreState
 from zview.backend.elf_inspector import ElfInspector
 from zview.backend.image import verify_target_image
 from zview.kernel import compat, fault
-from zview.kernel.fault import FaultError, FaultStatus
+from zview.kernel.fault import CoreRegisters, ExceptionFrame, FaultError, FaultStatus
 from zview.kernel.group import Group
 from zview.kernel.groups import GROUPS
 from zview.kernel.layout import KernelLayout
@@ -27,6 +27,8 @@ class ZScraper:
 
     def __init__(self, meta_scraper: AbstractScraper, elf_path):
         self._m_scraper: AbstractScraper = meta_scraper
+        # The core is halted by ``halt``, until ``resume``.
+        self.is_held = False
 
         self._load_elf(elf_path)
 
@@ -46,6 +48,7 @@ class ZScraper:
 
     def reattach(self) -> None:
         """Disconnect, re-parse the ELF, reconnect, and check the target runs it."""
+        self.release()
         self._m_scraper.disconnect()
         self.reload_elf()
         self._m_scraper.connect()
@@ -250,6 +253,42 @@ class ZScraper:
         """The core's run state as the probe sees it, ``None`` where it cannot tell."""
         return self._m_scraper.core_state()
 
+    def halt(self) -> None:
+        """Stop the core until ``resume``; a frame then reads it as it stopped."""
+        self._m_scraper.direct.halt()
+        self.is_held = True
+
+    def resume(self) -> None:
+        """Let the core run again after a ``halt``."""
+        self._m_scraper.direct.resume()
+        self.is_held = False
+
+    def read_registers(self) -> CoreRegisters:
+        """The core registers of the halted core, its ``pc`` and ``lr`` placed in the ELF."""
+        words = self._m_scraper.direct.read_core_registers(fault.REGISTER_NAMES)
+        values = dict(zip(fault.REGISTER_NAMES, words, strict=True))
+        elf = self._elf_inspector
+        placed = {"lr": elf.locate_return(values["lr"]), "pc": elf.locate(values["pc"])}
+        return CoreRegisters(**values | placed)
+
+    def read_exception_frame(self, registers: CoreRegisters) -> ExceptionFrame | None:
+        """
+        The faulting thread's exception frame, read at its PSP when the core
+        halted in Zephyr's fatal error path. ``None`` elsewhere, or when the
+        words there do not hold a frame.
+        """
+        if registers.pc.symbol not in fault.FATAL_PATH:
+            return None
+
+        elf = self._elf_inspector
+        words = self._m_scraper.direct.read32(registers.psp, fault.EXCEPTION_FRAME_WORDS)
+        r0, r1, r2, r3, r12, lr, pc, xpsr = words
+        frame = ExceptionFrame(
+            registers.psp, r0, r1, r2, r3, r12, elf.locate_return(lr), elf.locate(pc), xpsr
+        )
+        is_stacked = frame.is_stacked(lambda at: elf.containing_function(at) is not None)
+        return frame if is_stacked else None
+
     def _poll_groups(self) -> dict:
         """
         Read every group the selection reads, in order. A failed
@@ -291,7 +330,15 @@ class ZScraper:
         self._m_scraper.__enter__()
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        self.release()
         self._m_scraper.__exit__(exc_type, exc_val, exc_tb)
+
+    def release(self) -> None:
+        """Resume a core zview halted, so no disconnect leaves it stopped."""
+        if self.is_held:
+            with contextlib.suppress(Exception):
+                self.resume()
+            self.is_held = False
 
     def read_variable(self, var_name: str) -> list:
         self.connect()
