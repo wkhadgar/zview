@@ -20,6 +20,23 @@ FAULT_STATUS_WORDS = 6
 # ARMv8-M Mainline and ARMv8.1-M Mainline. ARMv6-M and ARMv8-M Baseline lack them.
 FAULT_STATUS_ARCHS = frozenset({10, 13, 17, 21})
 
+# The Interrupt Control and State Register of every Cortex-M, and its field
+# holding the active exception's number.
+ICSR = 0xE000ED04
+VECTACTIVE = 0x1FF
+
+# The exceptions a core can stop in for good: the faults, and the SVC Zephyr raises for k_panic,
+# k_oops and failed asserts.
+FATAL_EXCEPTIONS = {
+    2: "NMI",
+    3: "HardFault",
+    4: "MemManage fault",
+    5: "BusFault",
+    6: "UsageFault",
+    7: "SecureFault",
+    11: "SVCall",
+}
+
 MMARVALID = 1 << 7
 BFARVALID = 1 << 15
 
@@ -183,3 +200,13 @@ def state_notice(
         )
         if applies
     )
+
+
+def stuck_exception(previous: int | None, active: int | None) -> int | None:
+    """
+    The fatal exception the core stays in across two polls, from the
+    VECTACTIVE read at the previous poll and at this one, or ``None``.
+    ``None`` reads are polls where it could not be read.
+    """
+    is_stuck = active == previous and active in FATAL_EXCEPTIONS
+    return active if is_stuck else None

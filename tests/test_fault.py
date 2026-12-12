@@ -16,6 +16,7 @@ from zview.kernel.fault import (
     FaultError,
     decode,
     state_notice,
+    stuck_exception,
     summary,
 )
 from zview.orchestrator import ZScraper
@@ -158,6 +159,32 @@ def test_words_at_the_psp_that_are_no_frame_give_none():
     scraper = _halted_scraper([0] * 8)
 
     assert scraper.read_exception_frame(_registers("z_fatal_error")) is None
+
+
+@pytest.mark.parametrize(
+    ("previous", "active", "stuck"),
+    [
+        (6, 6, 6),
+        (11, 11, 11),
+        (2, 2, 2),
+        (0, 6, None),
+        (6, 0, None),
+        (32, 32, None),
+        (None, None, None),
+    ],
+    ids=["usage fault", "svc", "nmi", "just entered", "left", "long isr", "unread"],
+)
+def test_the_core_is_stuck_only_in_a_fatal_exception_on_two_polls(previous, active, stuck):
+    assert stuck_exception(previous, active) == stuck
+
+
+def test_a_recording_reads_no_active_exception():
+    scraper = object.__new__(ZScraper)
+    scraper._elf_inspector = MagicMock(cpu_arch=17)
+    scraper._m_scraper = MagicMock(is_live=False)
+
+    assert scraper.active_exception() is None
+    scraper._m_scraper.direct.read32.assert_not_called()
 
 
 def test_a_core_zview_halted_runs_again_before_the_probe_lets_go():

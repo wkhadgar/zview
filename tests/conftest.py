@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from zview import logging_setup
+from zview.backend.base import CoreState
 from zview.core import Core
 from zview.frontend.tui.views.base import ZViewTUIAttributes
 from zview.frontend.zview_tui import ZView
@@ -41,4 +42,6 @@ def app() -> ZView:
     scraper.groups = {"threads": MagicMock()}
     scraper.waitq_flavor = "simple"
     scraper.is_held = False
+    scraper.core_state.return_value = CoreState.RUNNING
+    scraper.active_exception.return_value = None
     return ZView(Core(scraper), MagicMock(), theme=ZViewTUIAttributes.create_mono())

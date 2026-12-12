@@ -120,7 +120,9 @@ class BaseStateView:
         width: int,
         y: int,
     ):
-        is_error = self.controller.status_message.startswith("Error")
+        is_error = (
+            self.controller.status_message.startswith("Error") or self.controller.core.is_faulted
+        )
         attr = stdscr.getbkgd()
         attr = attr & ~0xFF if isinstance(attr, int) else attr[0]
         status_row = y

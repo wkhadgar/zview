@@ -260,6 +260,17 @@ class ZScraper:
         """The core's run state as the probe sees it, ``None`` where it cannot tell."""
         return self._m_scraper.core_state()
 
+    def active_exception(self) -> int | None:
+        """
+        The number of the exception the core runs, 0 in thread mode, read
+        without a halt. ``None`` on a recording or a core that is no Cortex-M.
+        """
+        if not self.is_live or self._elf_inspector.cpu_arch is None:
+            return None
+
+        with self._direct_batch() as probe:
+            return probe.read32(fault.ICSR, 1)[0] & fault.VECTACTIVE
+
     def halt(self) -> None:
         """Stop the core until ``resume``; a frame then reads it as it stopped."""
         self._m_scraper.direct.halt()
