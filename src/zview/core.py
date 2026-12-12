@@ -16,11 +16,13 @@ from zview.backend.base import CoreState
 from zview.backend.replay import ReplayComplete
 from zview.frames import Fatal, Frame, FrameHistory, Notice, ReplayEnd
 from zview.kernel.fault import (
+    FATAL_EXCEPTIONS,
     CoreRegisters,
     ExceptionFrame,
     FaultError,
     FaultStatus,
     state_notice,
+    stuck_exception,
     summary,
 )
 from zview.kernel.group import BrokenFrame
@@ -88,6 +90,9 @@ class Core:
         self._frames_read = 0
         # The core's run state at the latest frame, None until one is read.
         self._core_state: CoreState | None = None
+        # The exception active at the latest frame, and the fatal one it stays in.
+        self._active_exception: int | None = None
+        self._stuck_exception: int | None = None
 
     def select(self, selection: Selection) -> None:
         """Show what ``selection`` reads, and read only that from a live target."""
@@ -236,6 +241,11 @@ class Core:
             return self.scraper.read_fault()
 
     @property
+    def is_faulted(self) -> bool:
+        """The latest frame found the core stuck in a fatal exception's handler, or locked up."""
+        return self._stuck_exception is not None or self._core_state is CoreState.LOCKED_UP
+
+    @property
     def is_halted(self) -> bool:
         """The core is held halted by ``halt``; the poll reads no frame until ``resume``."""
         return self.scraper.is_held
@@ -285,6 +295,7 @@ class Core:
         """
         self.frames = FrameHistory()
         self._core_state = None
+        self._active_exception = self._stuck_exception = None
         self.scraper.reattach()
         self.build = Build.of(self.scraper)
         self.refresh()
@@ -298,8 +309,8 @@ class Core:
             self.frames.add(frame)
             self._publish(frame)
             self._frames_read += 1
-            self._faults = 0
             self._watch_core()
+            self._faults = 0
         except ReplayComplete as e:
             self._publish(ReplayEnd(str(e)))
             return False
@@ -318,9 +329,13 @@ class Core:
         return True
 
     def _watch_core(self) -> None:
-        """Publish a notice when the core's run state changes, with the fault on a lockup."""
+        """
+        Publish a notice when the core's run state changes, with the fault on a
+        lockup, and when it stays in a fatal exception's handler.
+        """
         with self._reading:
             state = self.scraper.core_state()
+            active = self.scraper.active_exception()
             fault_line = None
             if state is CoreState.LOCKED_UP and state is not self._core_state:
                 with contextlib.suppress(FaultError):
@@ -328,6 +343,11 @@ class Core:
         if (text := state_notice(self._core_state, state, fault_line)) is not None:
             self._publish(Notice(text, is_fault=state is CoreState.LOCKED_UP))
         self._core_state = state
+
+        stuck = stuck_exception(self._active_exception, active)
+        if stuck is not None and stuck != self._stuck_exception:
+            self._publish(Notice(f"the core is stuck in its {FATAL_EXCEPTIONS[stuck]} handler"))
+        self._active_exception, self._stuck_exception = active, stuck
 
     def _publish(self, item: Frame | Notice | Fatal | ReplayEnd) -> None:
         """

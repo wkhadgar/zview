@@ -523,7 +523,9 @@ class ZView:
             case Notice(text):
                 self.report(text)
             case Frame():
-                self.status_message = f"Running{'.' * (self.update_count % 4)}"
+                fault = " (fault detected)" if self.core.is_faulted else ""
+                running = f"Running{'.' * (self.update_count % 4)}".ljust(len("Running..."))
+                self.status_message = f"{running}{fault}"
                 self.update_count += 1
 
     def run(self, inspection_period):

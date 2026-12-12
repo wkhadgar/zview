@@ -185,3 +185,40 @@ def test_only_a_notice_of_a_fault_stands_as_the_last_fault():
     assert [notice.is_fault for notice in notices] == [True, False]
     assert all(isinstance(notice, Notice) for notice in notices)
     assert core.last_fault.startswith("the core locked up")
+
+
+def test_a_core_stuck_in_a_fault_handler_or_locked_up_is_faulted():
+    from zview.backend.base import CoreState
+
+    core = _core()
+    core.scraper.read_fault.side_effect = lambda: MagicMock(is_faulted=False)
+    core.scraper.core_state.return_value = CoreState.RUNNING
+    core.scraper.active_exception.return_value = 6
+
+    core._watch_core()
+    assert not core.is_faulted
+    core._watch_core()
+    assert core.is_faulted
+
+    core.scraper.active_exception.return_value = 0
+    core._watch_core()
+    assert not core.is_faulted
+
+    core.scraper.core_state.return_value = CoreState.LOCKED_UP
+    core._watch_core()
+    assert core.is_faulted
+
+
+def test_a_core_query_failing_on_every_poll_loses_the_target():
+    from zview.core import MAX_TOLERATED_ERRORS
+    from zview.frames import Fatal
+
+    core = _core()
+    core.scraper.core_state.side_effect = OSError("no ack")
+
+    results = [core._read() for _ in range(MAX_TOLERATED_ERRORS)]
+
+    assert results[-1] is False
+    assert core.status is Status.LOST
+    events = [core.events.get_nowait() for _ in range(core.events.qsize())]
+    assert isinstance(events[-1], Fatal)
