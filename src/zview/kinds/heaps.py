@@ -35,7 +35,7 @@ class Heaps(Kind):
         "free_bytes": FieldDoc("Free bytes, chunk headers left out.", Unit.BYTES),
         "allocated_bytes": FieldDoc("Allocated bytes, chunk headers left out.", Unit.BYTES),
         "max_allocated_bytes": FieldDoc(
-            "The most allocated_bytes ever were, which holds between polls.", Unit.BYTES
+            "The highest allocated_bytes has ever been. It is kept between polls.", Unit.BYTES
         ),
         "usage_percent": FieldDoc(
             "allocated_bytes over free_bytes plus allocated_bytes. That total shrinks as the "

@@ -43,7 +43,8 @@ class KernelObjectListView(BaseStateView):
 
     # Every group but the threads, which the thread views show.
     OBJECTS = Selection(skipped=frozenset({"threads"}))
-    # The aggregate row sums the rows listed, so a single kind listed titles it.
+    # The aggregate row sums the rows listed. When a single kind is listed, its
+    # title names the row.
     _ALL_TITLE = "All Objects"
     _MAX_NAME = 34
     _MAX_LISTED_WAITERS = 3
@@ -84,7 +85,7 @@ class KernelObjectListView(BaseStateView):
         return replace(patterns, skipped=patterns.skipped | cls.OBJECTS.skipped)
 
     def _only_kind(self) -> Kind | None:
-        """The kind listed while it is the only one read and available, or ``None``."""
+        """Return the kind listed when it is the only one read and available, or ``None``."""
         groups = self.controller.core.groups
         listed = [
             kind

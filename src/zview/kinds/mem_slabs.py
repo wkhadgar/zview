@@ -21,7 +21,7 @@ class MemSlabs(Kind):
         "block_size": FieldDoc("Each block's size.", Unit.BYTES),
         "num_used": FieldDoc("The blocks handed out.", Unit.COUNT),
         "max_used": FieldDoc(
-            "The most blocks ever handed out at once, which holds between polls. Null without "
+            "The most blocks ever handed out at once. It is kept between polls. Null without "
             "CONFIG_MEM_SLAB_TRACE_MAX_UTILIZATION.",
             Unit.COUNT,
         ),

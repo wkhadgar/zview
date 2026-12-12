@@ -19,7 +19,7 @@ class SemaphoreDetailView(KernelObjectDetailView):
     """
 
     kind = BY_KEY["semaphores"]
-    # The title row already carries count over limit and the waiters, so the
+    # The title row already shows count over limit and the waiters, so the
     # boxes add what it cannot show.
     _INFO_TITLES = (("Location", 2), ("Limit", 1))
     _GRAPH_ROW = KernelObjectDetailView._INFO_ROW + KernelObjectDetailView._INFO_BOX_HEIGHT

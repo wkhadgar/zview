@@ -18,7 +18,7 @@ class WorkqDetailView(KernelObjectDetailView):
     """
 
     kind = BY_KEY["workqs"]
-    # The title row already carries busy or idle, the backlog and the drain
+    # The title row already shows busy or idle, the backlog and the drain
     # waiters, so the boxes add what it cannot show.
     _INFO_TITLES = (("Location", 2), ("Thread", 1), ("Flags", 1))
     _GRAPH_ROW = KernelObjectDetailView._INFO_ROW + KernelObjectDetailView._INFO_BOX_HEIGHT

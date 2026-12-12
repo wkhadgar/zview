@@ -32,7 +32,7 @@ class MutexDetailView(KernelObjectDetailView):
         MutexState.FREE: FREE_MARK,
     }
 
-    # The title row already carries state and waiters, so the boxes add what
+    # The title row already shows state and waiters, so the boxes add what
     # it cannot show.
     _INFO_TITLES = (("Location", 2), ("Depth", 1), ("Owner", 3))
     _HISTORY_ROW = KernelObjectDetailView._INFO_ROW + KernelObjectDetailView._INFO_BOX_HEIGHT

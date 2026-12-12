@@ -78,7 +78,7 @@ class HeapDetailView(KernelObjectDetailView):
         inner_w = panels.graph_w - 2
 
         metrics = self._get_fragmentation_metrics(heap.chunks or [])
-        # A cell's worth depends on the box, so the footer names it.
+        # The bytes per cell depend on the box size, so the footer names them.
         if heap.chunks and inner_h > 0 and inner_w > 0:
             chunks_cell = metrics.pop("Chunks", None)
             metrics["Cell"] = (sum(c["size"] for c in heap.chunks) / (inner_w * inner_h), "bytes")

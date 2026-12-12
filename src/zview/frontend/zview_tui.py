@@ -50,7 +50,7 @@ _GLOBAL_KEYBINDINGS: list[Keybind] = [
 
 _MESSAGE_LOG_SIZE = 64
 
-# Message levels, by how a reported message opens.
+# A reported message's level comes from how its text starts.
 _ERROR_PREFIXES = ("Error", "Unable", "TARGET LOST", "Reconnection failed")
 _WARNING_PREFIXES = ("Warning",)
 
@@ -104,8 +104,8 @@ class ZView:
 
         Args:
             stdscr: The main curses window object provided by curses.wrapper.
-            theme: The colors to draw with. Given, the terminal is left as it
-                is, for a controller without curses.
+            theme: The colors to draw with. When it is given, the terminal is
+                left as it is, for a controller without curses.
         """
         self.min_dimensions = (14, 85)
         self.stdscr: curses.window = stdscr
@@ -326,8 +326,8 @@ class ZView:
                     self.stdscr.addstr(start_y + i, 0, centered_line)
             return
 
-        # Under an overlay or the pattern line the view stages its frame, for
-        # one update per frame.
+        # Under an overlay or the pattern line, the view stages its frame so
+        # the screen updates once per frame.
         staged = self._overlay is not None or self._prompt is not None
         target = _StagedWindow(self.stdscr) if staged else self.stdscr
         self.views[self.state].render(target, height, width)
@@ -380,14 +380,17 @@ class ZView:
 
     def select(self, selection: Selection) -> None:
         """
-        Show what ``selection`` reads, and have the core read what the open
-        view reads of it, but the muted rows.
+        Show the rows ``selection`` reads. The core reads what the open view
+        reads of them, except the muted rows.
         """
         self.patterns = selection
         self.core.select(self.views[self.state].reads(selection).excluding(self.muted))
 
     def rows(self, group: str) -> list:
-        """The group's rows as read, then each muted row the patterns read, as last read."""
+        """
+        Return the group's rows as read, then each muted row the patterns read,
+        with its info as last read.
+        """
         muted = sorted((row, info) for row, info in self.muted.items() if info is not None)
         return [
             *self.frames.latest(group, self.core.selection),
@@ -413,7 +416,7 @@ class ZView:
         self.select(self.patterns)
 
     def unmute(self, group: str, name: str) -> None:
-        """Read the row again, if it is muted, as the detail view opening on it tracks it."""
+        """Read the row again if it is muted. The detail view that opens on it tracks it."""
         if (group, name) in self.muted:
             self.toggle_mute(group, name)
 

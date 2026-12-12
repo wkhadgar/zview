@@ -405,9 +405,10 @@ def resolve(
     find_build_dir: Callable[[argparse.Namespace], str] | None = None,
 ) -> None:
     """
-    Fill ``args`` from its profile, when ``commands`` is given, and from its build
-    directory, found by ``find_build_dir`` when unset, then check it. Calls
-    ``parser.error()`` on a bad argument, and names the profile options left unused.
+    Fill ``args`` from its profile when ``commands`` is given, then from its
+    build directory, and check it. ``find_build_dir`` finds the build directory
+    when it is unset. Calls ``parser.error()`` on a bad argument, and names the
+    profile options left unused.
     """
     unused = {}
     try:
@@ -469,8 +470,9 @@ def target_from_args(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> tuple[Target, Selection | None]:
     """
-    The target ``args`` name, read from the build directory where unset, and
-    the selection ``--match`` gives. Calls ``parser.error()`` on a bad argument.
+    Return the target ``args`` name and the selection ``--match`` gives. The
+    options left unset are read from the build directory. Calls
+    ``parser.error()`` on a bad argument.
     """
     args.cmd = "replay" if args.input else "live"
     # With no profile, every option set was typed.
@@ -497,7 +499,10 @@ def _do_live(args) -> int:
 
 
 def _bounds(args) -> str:
-    """Each recording bound set, marking the untyped ones, which came from the profile."""
+    """
+    List each recording bound that is set. An untyped bound came from the
+    profile and is marked.
+    """
     bounds = [
         f"--{dest} {getattr(args, dest):g}" + ("" if dest in args.given else " (profile)")
         for dest in BOUND_OPTIONS
