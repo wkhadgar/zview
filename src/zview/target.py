@@ -68,10 +68,11 @@ class Target:
         warn: Callable[[str], None] = logger.warning,
     ) -> "Target":
         """
-        A probe target from a build directory: its ELF, and the runner, target
-        and clock its ``runners.yaml`` names, for whichever are left unset. A
-        runner zview cannot read with goes to ``warn``, and pyocd is tried in
-        its place. Raises ``BuildDirError`` when the build lacks what is unset.
+        Make a probe target from a build directory. The ELF is found in the
+        build, and the runner, target and clock come from its ``runners.yaml``,
+        for whichever of them are left unset. A runner zview cannot read with
+        is reported to ``warn``, and pyocd is tried in its place. Raises
+        ``BuildDirError`` when the build lacks what is unset.
         """
         image = image_dir(build_dir, domain)
         elf = elf or str(find_elf(image))
@@ -125,12 +126,11 @@ class Target:
     def open(self, selection: Selection | None = None) -> Iterator[Core]:
         """
         Connect, check that a live target runs the ELF, find its rows, and
-        yield the core reading them, stopping its poll and closing the
-        connection after. The core
-        shows what ``selection`` reads, which is all a live target reads, and
-        a replay without one shows its recording's own. A discovery that
-        fails is an event on the core. Raises ``ValueError`` when
-        ``selection`` names a group the ELF has no table for.
+        yield the core that reads them. After, stop its poll and close the
+        connection. The core shows what ``selection`` reads, and a live target
+        reads only that. A replay given no ``selection`` shows its recording's
+        own. A discovery that fails is an event on the core. Raises
+        ``ValueError`` when ``selection`` names a group the ELF has no table for.
         """
         with self.backend() as backend:
             if backend.is_live:

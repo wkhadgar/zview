@@ -126,7 +126,7 @@ class Heaps(Group):
     struct = "k_heap"
     required = (HEAP_FIELDS,)
     optional = (HEAP_OPTIONAL_FIELDS,)
-    # Each heap's wait queue, walked since after heaps were first read.
+    # heap_waiters walks each heap's wait queue. It came after heaps were first read.
     parts = ("heap_waiters",)
     detail_fields = ("chunks",)
 
@@ -144,7 +144,7 @@ class Heaps(Group):
         self.is_capturing_all = True
 
     def notices(self, session: Session) -> tuple[str, ...]:
-        # Only a build that declares heaps misses their stats.
+        # Only a build that declares heaps warns that their stats are missing.
         if session.layout.heap_free_bytes is None and self.discover(session):
             return ("Warning: no heap stats (CONFIG_SYS_HEAP_RUNTIME_STATS=n)",)
         return ()

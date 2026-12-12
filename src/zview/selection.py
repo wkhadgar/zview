@@ -17,9 +17,10 @@ EVERY_ROW: tuple[Pattern, ...] = ((None, "*"),)
 
 def _parse_pattern(value: str) -> tuple[str | None, str, bool]:
     """
-    ``(group, glob, excluded)`` of a bare ``GLOB`` for every group or of
-    ``GROUP:GLOB`` for one, a ``!`` before the glob excluding it. Raises
-    ``ValueError`` on ``!GROUP:GLOB``.
+    Parse a pattern into ``(group, glob, excluded)``. A ``GLOB`` alone is for
+    every group, and its group is None. ``GROUP:GLOB`` is for one group. A
+    ``!`` before the glob makes it an exclude. Raises ``ValueError`` on
+    ``!GROUP:GLOB``.
     """
     group, sep, glob = value.partition(":")
     scope, glob = (group, glob) if sep else (None, value)
@@ -76,9 +77,10 @@ class Selection:
 
     def unmatched(self, names: dict[str, list[str]]) -> tuple[str, ...]:
         """
-        One notice per pattern that names no row in ``names``, each group's
-        row names, among the groups in ``groups`` and not in
-        ``skipped``, after one when the patterns read none of those groups.
+        ``names`` maps each group to its row names. Return one notice for each
+        pattern that matches no row of the groups in ``groups`` and not in
+        ``skipped``. When the patterns read none of those groups, a notice
+        saying so comes first.
         """
         read = {group: rows for group, rows in names.items() if self._listed(group)}
         none_read = not any(self.reads_group(group) for group in read)
@@ -123,8 +125,9 @@ class Selection:
 
     def excluding(self, rows: Iterable[tuple[str, str]]) -> "Selection":
         """
-        This selection without the ``(group, name)`` rows, each name matched
-        exactly, since one such as ``z_idle_threads[0]`` reads as a glob.
+        Return this selection with the ``(group, name)`` rows excluded. Each
+        name is escaped to match only itself, since a name such as
+        ``z_idle_threads[0]`` would otherwise read as a glob.
         """
         exact = tuple((group, escape(name)) for group, name in rows)
         return replace(self, exclude=(*self.exclude, *exact))

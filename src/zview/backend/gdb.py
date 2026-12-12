@@ -36,7 +36,7 @@ class GDBScraper(AbstractScraper):
         self.port: int = int(port)
         self.timeout: float = timeout
         self.sock: socket.SocketType | None = None
-        # A 'c' is pending, the only state a stub takes the interrupt byte in.
+        # A 'c' is pending. A stub takes the interrupt byte only in this state.
         self._is_running = False
         # The stub expects a '+' for each reply.
         self._is_acking = True
@@ -59,7 +59,7 @@ class GDBScraper(AbstractScraper):
 
         try:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            # An ack and the next packet go out apiece, not held for a TCP ACK.
+            # Each ack and packet is sent at once, not held back for a TCP ACK.
             self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             self.sock.settimeout(self.timeout)
             self.sock.connect((self.host, self.port))

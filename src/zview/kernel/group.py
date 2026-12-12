@@ -23,12 +23,13 @@ class Group(ABC):
     table resolves all of its fields or none: the group is read only when every
     ``required`` table resolves, and each ``optional`` one resolves on its own,
     so independent fields go in tables of their own. Each of its ``parts``
-    turns on some of its reads: those ``live_parts`` names on live, and in a
-    replay only those the recording names too. ``discover`` finds its rows
-    after connect, and ``walk`` reads them every frame as ``{label: row}``. One
+    turns on some of its reads. On live, the parts ``live_parts`` names are on.
+    In a replay, only those the recording also names are on. ``discover`` finds
+    its rows after connect, and ``walk`` reads them every frame as
+    ``{label: row}``. One
     instance lives per ELF load, so what a group keeps across frames is its own.
-    ``detail_fields`` are the fields a full read of one row fills, the row its
-    ``detailed`` address names, and none for a group without one.
+    ``detail_fields`` are the fields that a full read of one row fills. That row
+    is the one at its ``detailed`` address. A group without a full read has none.
     """
 
     key: ClassVar[str]

@@ -250,7 +250,7 @@ class WorkqInfo(Located):
 
     @property
     def is_busy(self) -> bool:
-        """Running a handler, which an empty pending list does not rule out."""
+        """The queue is running a handler. An empty pending list does not rule this out."""
         return bool(self.flags & self._BUSY)
 
     @property
@@ -387,8 +387,8 @@ class AbstractScraper(ABC):
         The result of each of ``reads``, in order.
 
         One read at a time here. A backend that can queue reads sends them
-        together. Either way a read that fails raises in its place, after the
-        results before it.
+        together. Either way, a read that fails raises at its place in the
+        order, after the results of the reads before it.
         """
         for method, at, amount in reads:
             yield getattr(self, method)(at, amount)

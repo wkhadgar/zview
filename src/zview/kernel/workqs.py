@@ -28,8 +28,8 @@ WORKQ_FIELDS: FieldTable = {
     "workq_flags": ((("k_work_q", "flags"),),),
 }
 
-# The queue's own thread: thread_id from v4.2.0, which deprecates the k_thread
-# embedded in the queue that older releases name it by.
+# The queue's own thread. From v4.2.0 it is thread_id. Older releases name it
+# by the k_thread embedded in the queue, which v4.2.0 deprecates.
 WORKQ_THREAD_ID_FIELDS: FieldTable = {
     "workq_thread_id": ((("k_work_q", "thread_id"),),),
 }
