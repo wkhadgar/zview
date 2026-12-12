@@ -13,6 +13,7 @@ from zview.backend.base import (
     MsgqInfo,
     MutexInfo,
     MutexState,
+    ProbeUnsupported,
     SemaphoreInfo,
     ThreadInfo,
     ThreadRuntime,
@@ -22,7 +23,7 @@ from zview.backend.base import (
 from zview.cli import add_target_arguments, target_from_args
 from zview.core import Core, Status
 from zview.frames import Fatal, Frame, Notice, ReplayEnd
-from zview.kernel.fault import FaultError, FaultStatus
+from zview.kernel.fault import CoreRegisters, ExceptionFrame, FaultError, FaultStatus
 from zview.kernel.symbols import SymbolError
 from zview.kinds import BY_KEY, KINDS
 from zview.selection import Selection
@@ -32,6 +33,8 @@ __all__ = [
     "BY_KEY",
     "KINDS",
     "Core",
+    "CoreRegisters",
+    "ExceptionFrame",
     "Fatal",
     "FaultError",
     "FaultStatus",
@@ -43,6 +46,7 @@ __all__ = [
     "MutexInfo",
     "MutexState",
     "Notice",
+    "ProbeUnsupported",
     "ReplayEnd",
     "SemaphoreInfo",
     "Selection",

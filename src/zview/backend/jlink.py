@@ -8,11 +8,14 @@ from collections.abc import Sequence
 
 from pylink import JLink, JLinkException, JLinkInterfaces
 
-from zview.backend.base import AbstractScraper, CoreState, ProbeConnectFailure
+from zview.backend.base import AbstractScraper, CoreState, ProbeConnectFailure, ProbeUnsupported
 
 # The Cortex-M Debug Halting Control and Status Register, and its lockup bit.
 _DHCSR = 0xE000EDF0
 _S_LOCKUP = 1 << 19
+
+# J-Link names sp, lr and pc by their numbers, as "R13 (SP)" or "R14".
+_REGISTER_ALIASES = {"sp": "r13", "lr": "r14", "pc": "r15"}
 
 
 class JLinkScraper(AbstractScraper):
@@ -24,6 +27,8 @@ class JLinkScraper(AbstractScraper):
         # pylink takes the speed in kHz, and "auto" leaves it to the J-Link.
         self.speed = frequency // 1000 if frequency else "auto"
         self.ip_addr = ip
+        # Each register's index, read from the J-Link once per connection.
+        self._register_index: dict[str, int] | None = None
         if self.ip_addr and ":" not in self.ip_addr:
             self.ip_addr = f"{self.ip_addr}:{self.DEFAULT_PORT}"
 
@@ -53,6 +58,7 @@ class JLinkScraper(AbstractScraper):
 
         self.probe.close()
         self._is_connected = False
+        self._register_index = None
 
     def read_bytes(self, at: int, amount: int) -> bytes:
         return bytes(self.probe.memory_read8(at, amount))
@@ -69,6 +75,31 @@ class JLinkScraper(AbstractScraper):
             return CoreState.HALTED
         dhcsr = self.probe.memory_read32(_DHCSR, 1)[0]
         return CoreState.LOCKED_UP if dhcsr & _S_LOCKUP else CoreState.RUNNING
+
+    def halt(self) -> None:
+        self.probe.halt()
+
+    def resume(self) -> None:
+        self.probe.restart()
+
+    def read_core_registers(self, names: Sequence[str]) -> list[int]:
+        if self._register_index is None:
+            self._register_index = self._register_indices()
+        indices = self._register_index
+        try:
+            wanted = [indices[_REGISTER_ALIASES.get(name, name)] for name in names]
+        except KeyError as e:
+            raise ProbeUnsupported(f"The J-Link has no register {e.args[0]}.") from None
+        return self.probe.register_read_multiple(wanted)
+
+    def _register_indices(self) -> dict[str, int]:
+        """Each register's index, by each word of its J-Link name in lower case."""
+        indices = {}
+        for index in self.probe.register_list():
+            words = self.probe.register_name(index).replace("(", " ").replace(")", " ")
+            for word in words.lower().split():
+                indices.setdefault(word, index)
+        return indices
 
     def read64(self, at: int, amount: int = 1) -> Sequence[int]:
         return self.probe.memory_read64(at, amount)

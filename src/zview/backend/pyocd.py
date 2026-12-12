@@ -78,6 +78,15 @@ class PyOCDScraper(AbstractScraper):
             return None
         return _CORE_STATES.get(self.target.get_state())
 
+    def halt(self) -> None:
+        self.target.halt()
+
+    def resume(self) -> None:
+        self.target.resume()
+
+    def read_core_registers(self, names: Sequence[str]) -> list[int]:
+        return self.target.read_core_registers_raw(list(names))
+
     def read_bytes(self, at: int, amount: int) -> bytes:
         if self.target is None:
             raise ProbeReadFailure("No target available.")
