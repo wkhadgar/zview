@@ -391,7 +391,7 @@ def test_empty_message_tells_an_empty_kind_from_groups_turned_off(controller, th
     assert "No ALL objects." in view._empty_message("ALL")
 
     controller.core.scraper.available = {"threads": True, "semaphores": False}
-    assert "/ edits the patterns" in view._empty_message("ALL")
+    assert "Press / to edit the patterns" in view._empty_message("ALL")
 
 
 def test_enter_on_a_mutex_opens_the_detail_view(controller, theme):

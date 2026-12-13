@@ -73,7 +73,8 @@ def _add_live_target(parser: argparse.ArgumentParser) -> None:
         nargs="?",
         const=profile.FROM_PROFILE,
         default=None,
-        help="Debug runner to attach to the live target. If left empty, the profile's.",
+        help="Debug runner to attach to the live target. "
+        "If left empty, the profile's value is used.",
     )
     parser.add_argument(
         "-t",
@@ -127,7 +128,8 @@ def _add_selection(parser: argparse.ArgumentParser) -> None:
         "--match",
         default=every_row,
         metavar="LINE",
-        help="Read only the rows this line matches, as / edits it, such as '*, heaps:!*' for "
+        help="Read only the rows that LINE matches, written as in the / prompt, such as "
+        "'*, heaps:!*' for "
         f"all but the heaps (default: {every_row}).",
     )
 
@@ -227,7 +229,7 @@ def register_commands(
         nargs="?",
         const=profile.FROM_PROFILE,
         metavar="FILE",
-        help="Recording source path (.ndjson.gz). If left empty, the profile's.",
+        help="Recording source path (.ndjson.gz). If left empty, the profile's value is used.",
     )
     p_replay.add_argument(
         "--no-pacing",
@@ -238,7 +240,8 @@ def register_commands(
     p_replay.add_argument(
         "--match",
         metavar="LINE",
-        help="Show only the rows this line matches, as / edits it (default: the recording's line).",
+        help="Show only the rows that LINE matches, written as in the / prompt "
+        "(default: the recording's line).",
     )
 
     p_dump = _sub("dump", "Capture a single polling frame and exit (no TUI).")
@@ -251,7 +254,7 @@ def register_commands(
         const=profile.FROM_PROFILE,
         metavar="FILE",
         help=(
-            "Replay source path (.ndjson.gz). If left empty, the profile's. "
+            "Replay source path (.ndjson.gz). If left empty, the profile's value is used. "
             "Mutually exclusive with the probe options (-r, -t, --frequency, --jlink-ip)."
         ),
     )
@@ -333,7 +336,7 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error(f"{args.cmd}: --input is mutually exclusive with {probe}.")
 
     if args.cmd == "replay" and args.input is None:
-        parser.error("replay: requires --input, typed or in a profile.")
+        parser.error("replay: requires --input, on the command line or in a profile.")
 
     if args.elf_file is None:
         parser.error(f"{args.cmd}: requires --elf-file or --build-dir.")
@@ -358,7 +361,9 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error(f"{args.cmd}: --period must be >= 0.")
 
     if args.cmd == "record" and args.duration is None and args.frames is None:
-        parser.error("record: requires --duration or --frames, typed or in a profile.")
+        parser.error(
+            "record: requires --duration or --frames, on the command line or in a profile."
+        )
 
     if getattr(args, "frames", None) is not None and args.frames < 1:
         parser.error(f"{args.cmd}: --frames must be >= 1.")
@@ -423,7 +428,9 @@ def resolve(
 
     validate_args(parser, args)
     if unused:
-        print(f"{args.cmd}: unused from the profile: {profile.as_options(unused)}", file=sys.stderr)
+        print(
+            f"{args.cmd}: profile options not used: {profile.as_options(unused)}", file=sys.stderr
+        )
 
 
 def _warn(message: str) -> None:
@@ -461,7 +468,7 @@ def add_target_arguments(parser: argparse.ArgumentParser) -> None:
         "--match",
         default=None,
         metavar="LINE",
-        help="Read only the rows this line matches, such as '*, heaps:!*' (default: every row, "
+        help="Read only the rows that LINE matches, such as '*, heaps:!*' (default: every row, "
         "or a recording's own line).",
     )
 

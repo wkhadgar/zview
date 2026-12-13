@@ -90,7 +90,7 @@ def test_a_typed_source_takes_its_side_of_the_profile_and_says_what_goes_unused(
     args = cli._parse_args([*DUMP, *typed])
 
     assert (args.input and Path(args.input).name, args.runner) == source
-    assert f"unused from the profile: {unused}" in capsys.readouterr().err
+    assert f"profile options not used: {unused}" in capsys.readouterr().err
 
 
 def test_a_profile_alone_names_the_recording_to_replay(workspace):

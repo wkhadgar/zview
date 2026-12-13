@@ -225,7 +225,9 @@ class KernelObjectListView(BaseStateView):
 
     def _empty_message(self, name: str) -> str:
         if not self.controller.has_kernel_objects():
-            return " No kernel object group is read, / edits the patterns."
+            return (
+                " The patterns leave out every kernel object group. Press / to edit the patterns."
+            )
 
         return f" No {name} objects."
 
