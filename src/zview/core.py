@@ -7,6 +7,7 @@
 import contextlib
 import enum
 import logging
+import os
 import queue
 import threading
 import time
@@ -53,15 +54,20 @@ class Status(enum.Enum):
 
 @dataclass(frozen=True)
 class Build:
-    """What the firmware fixes: the Kconfig it leaves out, and its wait queue layout."""
+    """What the firmware fixes: its ELF, the Kconfig it leaves out, and its wait queue layout."""
 
     # One notice per capability the Kconfig leaves out.
     missing: tuple[str, ...]
     is_waitq_walkable: bool
+    elf_path: str
 
     @classmethod
     def of(cls, scraper: ZScraper) -> "Build":
-        return cls(tuple(scraper.absent_features()), scraper.waitq_flavor == "simple")
+        return cls(
+            tuple(scraper.absent_features()),
+            scraper.waitq_flavor == "simple",
+            os.path.abspath(scraper.elf_path),
+        )
 
 
 class Core:
@@ -252,7 +258,17 @@ class Core:
     @property
     def is_faulted(self) -> bool:
         """The latest frame found the core stuck in a fatal exception's handler, or locked up."""
-        return self._stuck_exception is not None or self._core_state is CoreState.LOCKED_UP
+        return self._stuck_exception is not None or self.is_locked_up
+
+    @property
+    def stuck_handler(self) -> str | None:
+        """Return the fatal exception whose handler the core is stuck in, or ``None``."""
+        return FATAL_EXCEPTIONS.get(self._stuck_exception)
+
+    @property
+    def is_locked_up(self) -> bool:
+        """The latest frame found the core locked up."""
+        return self._core_state is CoreState.LOCKED_UP
 
     @property
     def is_halted(self) -> bool:

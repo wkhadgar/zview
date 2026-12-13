@@ -425,35 +425,18 @@ class ZScraper:
         self, registers: CoreRegisters, frame: ExceptionFrame | None, reason: int | None = None
     ) -> CoreStop:
         """
-        Read what the halted core holds beyond ``registers``: its backtrace,
-        and the thread that ran the stopped code when that thread is known.
+        Read the backtrace of the halted core, and the thread that ran the
+        stopped code when that thread is known.
         """
         backtrace = None
         with contextlib.suppress(ProbeUnsupported):
             backtrace = self.backtrace(registers)
-        is_known = self._is_thread_known(registers, frame, backtrace)
+        is_known = fault.is_thread_known(registers, frame, backtrace)
         thread = self._current_thread() if is_known else None
         reason_name = None
         if reason is not None:
             reason_name = self._elf_inspector.enumerators(*fault.REASON_ENUMS).get(reason)
         return CoreStop(registers, frame, backtrace, thread, reason, reason_name)
-
-    @staticmethod
-    def _is_thread_known(
-        registers: CoreRegisters, frame: ExceptionFrame | None, backtrace: Backtrace | None
-    ) -> bool:
-        """
-        Tell whether the kernel's current thread is the one that ran the
-        stopped code. A core halted in thread mode ran its current thread. A
-        core halted in an exception names it only when the exception frame
-        passed its check and the EXC_RETURN says the exception came from
-        thread mode.
-        """
-        if registers.xpsr & fault.IPSR == 0:
-            return True
-        if frame is None or backtrace is None or backtrace.exc_return is None:
-            return False
-        return bool(backtrace.exc_return & fault.EXC_RETURN_THREAD)
 
     def _current_thread(self) -> int | None:
         """Read the address of the kernel's current thread. ``None`` when the ELF lacks it."""

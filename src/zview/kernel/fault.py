@@ -269,17 +269,82 @@ def stuck_exception(previous: int | None, active: int | None) -> int | None:
     return active if is_stuck else None
 
 
+def place(location: Location) -> str:
+    """Return ``location`` as symbol+offset, as the symbol alone at offset 0, or as its address."""
+    places = (
+        (location.symbol is None, f"{location.address:#x}"),
+        (location.offset == 0, location.symbol),
+        (True, f"{location.symbol}+{location.offset:#x}"),
+    )
+    return next(text for is_case, text in places if is_case)
+
+
 def fatal_notice(stop: CoreStop) -> str:
     """One line about the fatal error that ``stop`` caught, for the message log and the MCP."""
+    return f"the core stopped on a fatal error: {fatal_cause(stop)}"
+
+
+def fatal_cause(stop: CoreStop) -> str | None:
+    """Say which fatal error ``stop`` caught and where. ``None`` for a halt on request."""
+    if stop.reason is None:
+        return None
     reason = stop.reason_name or f"reason {stop.reason:#x}"
     if stop.frame is None:
-        return f"the core stopped on a fatal error: {reason}"
+        return f"{reason}, with no exception frame"
+    return f"{reason}, detected in {place(stop.frame.pc)}"
 
-    pc = stop.frame.pc
-    places = (
-        (pc.symbol is None, f"{pc.address:#x}"),
-        (pc.offset == 0, pc.symbol),
-        (True, f"{pc.symbol}+{pc.offset:#x}"),
+
+def is_thread_known(
+    registers: CoreRegisters, frame: ExceptionFrame | None, backtrace: Backtrace | None
+) -> bool:
+    """
+    Tell whether the kernel's current thread ran the stopped code. It did
+    when the core halted in thread mode. When the core halted in an
+    exception, it did only if the exception frame passed its check and the
+    EXC_RETURN says the exception came from thread mode.
+    """
+    if registers.xpsr & IPSR == 0:
+        return True
+    if frame is None or backtrace is None or backtrace.exc_return is None:
+        return False
+    return bool(backtrace.exc_return & EXC_RETURN_THREAD)
+
+
+def stop_notes(stop: CoreStop) -> tuple[str, ...]:
+    """
+    Return one sentence for each part ``stop`` lacks, saying why it lacks it.
+    The parts are the backtrace, the exception frame and the thread.
+    """
+    notes = [
+        text
+        for lacks, text in (
+            (
+                stop.backtrace is None,
+                "The probe cannot read the registers an unwind needs, so ZView has no backtrace.",
+            ),
+            (
+                stop.frame is None,
+                "ZView found no exception frame, or the words it found failed the frame check.",
+            ),
+        )
+        if lacks
+    ]
+    if stop.thread is not None:
+        return tuple(notes)
+
+    backtrace = stop.backtrace
+    thread_notes = (
+        (
+            is_thread_known(stop.registers, stop.frame, backtrace),
+            "The ELF does not name the kernel's current thread.",
+        ),
+        (stop.frame is None, "Without the frame, ZView cannot tell which thread ran the code."),
+        (backtrace is None, "Without a backtrace, ZView cannot tell which thread ran the code."),
+        (
+            backtrace is not None and backtrace.exc_return is None,
+            "The walk found no exception entry, so ZView cannot tell which thread ran the code.",
+        ),
+        (True, "The fault came from an interrupt, so no thread ran the code."),
     )
-    where = next(place for is_case, place in places if is_case)
-    return f"the core stopped on a fatal error: {reason}, detected in {where}"
+    notes.append(next(text for applies, text in thread_notes if applies))
+    return tuple(notes)

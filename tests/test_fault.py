@@ -17,7 +17,9 @@ from zview.kernel.fault import (
     FaultError,
     decode,
     fatal_notice,
+    is_thread_known,
     state_notice,
+    stop_notes,
     stuck_exception,
     summary,
 )
@@ -261,7 +263,12 @@ def test_a_release_clears_the_catch():
             "K_ERR_ARM_USAGE_DIV_0, detected in compute",
         ),
         (None, Location(0x2000_1234), True, "reason 0x22, detected in 0x20001234"),
-        ("K_ERR_ARM_USAGE_ILLEGAL_EXC_RETURN", None, False, "K_ERR_ARM_USAGE_ILLEGAL_EXC_RETURN"),
+        (
+            "K_ERR_ARM_USAGE_ILLEGAL_EXC_RETURN",
+            None,
+            False,
+            "K_ERR_ARM_USAGE_ILLEGAL_EXC_RETURN, with no exception frame",
+        ),
     ],
     ids=["offset", "function start", "unnamed outside code", "no frame"],
 )
@@ -297,4 +304,38 @@ def test_the_stop_names_a_thread_only_when_it_ran_the_code(exc_return, ipsr, has
         else None
     )
 
-    assert ZScraper._is_thread_known(registers, frame, Backtrace((), exc_return)) is is_known
+    assert is_thread_known(registers, frame, Backtrace((), exc_return)) is is_known
+
+
+_FRAME = ExceptionFrame(0x2000_3000, 0, 0, 0, 0, 0, Location(0), Location(0x1100), XPSR_THUMB)
+
+
+@pytest.mark.parametrize(
+    ("ipsr", "has_frame", "backtrace", "thread", "notes"),
+    [
+        (6, True, Backtrace((), 0xFFFF_FFFD), 0x2000_1000, ()),
+        (0, False, Backtrace(()), 0x2000_1000, ("ZView found no exception frame",)),
+        (6, False, Backtrace((), 0xFFFF_FFFD), None, ("ZView found", "Without the frame")),
+        (6, True, None, None, ("The probe cannot read", "Without a backtrace")),
+        (6, True, Backtrace(()), None, ("The walk found no exception entry",)),
+        (0x25, True, Backtrace((), 0xFFFF_FFF1), None, ("The fault came from an interrupt",)),
+        (6, True, Backtrace((), 0xFFFF_FFFD), None, ("The ELF does not name",)),
+    ],
+    ids=[
+        "nothing lacking",
+        "a thread-mode halt without a frame",
+        "an overwritten frame",
+        "no backtrace",
+        "no exception entry",
+        "an interrupt",
+        "no current thread in the ELF",
+    ],
+)
+def test_each_missing_part_gets_its_reason(ipsr, has_frame, backtrace, thread, notes):
+    registers = CoreRegisters(0, 0, 0, Location(0), Location(0), XPSR_THUMB | ipsr, 0, 0)
+    stop = CoreStop(registers, _FRAME if has_frame else None, backtrace, thread)
+
+    lines = stop_notes(stop)
+
+    assert len(lines) == len(notes)
+    assert all(line.startswith(start) for line, start in zip(lines, notes, strict=True))

@@ -72,6 +72,7 @@ def _scraper(**enabled: bool) -> ZScraper:
         }
     )
     s.waitq_flavor = "simple"
+    s.elf_path = "zephyr.elf"
     s.parts = set()
     s.parts = {part for group in s.groups.values() for part in group.live_parts(s._session())}
     return s
