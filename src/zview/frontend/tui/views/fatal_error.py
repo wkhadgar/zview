@@ -7,7 +7,6 @@ import curses
 from zview.frontend.tui.views.base import (
     Any,
     BaseStateView,
-    SpecialCode,
     ZViewState,
     ZViewTUIAttributes,
 )
@@ -36,7 +35,4 @@ class FatalErrorView(BaseStateView):
         stdscr.refresh()
 
     def handle_input(self, key: int) -> ZViewState | None:
-        if key == SpecialCode.QUIT:
-            self.controller.is_running = False
-
         return None

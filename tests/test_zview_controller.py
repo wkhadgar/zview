@@ -433,3 +433,22 @@ def test_a_pattern_line_naming_an_unknown_group_keeps_the_patterns(app):
 
     assert app.selection == Selection()
     assert app.messages[-1].text == "Error: Unknown group thread"
+
+
+@pytest.mark.parametrize(
+    ("keys", "is_running"),
+    [
+        ((SpecialCode.QUIT,), True),
+        ((SpecialCode.QUIT, SpecialCode.QUIT), False),
+        ((SpecialCode.QUIT, ord("x"), SpecialCode.QUIT), True),
+        ((ord("/"), SpecialCode.QUIT, SpecialCode.QUIT), True),
+    ],
+    ids=["one q", "q twice", "q cancelled", "q typed into the patterns"],
+)
+def test_only_a_second_q_quits(app, keys, is_running):
+    app.stdscr.getch.side_effect = keys
+
+    for _ in keys:
+        app.process_events()
+
+    assert app.is_running is is_running

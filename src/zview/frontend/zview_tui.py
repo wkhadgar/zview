@@ -45,7 +45,7 @@ _GLOBAL_KEYBINDINGS: list[Keybind] = [
         "Edit the row patterns: GLOB, GROUP:GLOB, !GLOB, GROUP:!GLOB, comma separated",
     ),
     Keybind("R", "Reload", "Re-parse the ELF and reattach the probe (full cycle)"),
-    Keybind("q", "Quit", "Exit ZView"),
+    Keybind("q", "Quit", "Exit ZView: press q, then q again to confirm"),
 ]
 
 _MESSAGE_LOG_SIZE = 64
@@ -125,7 +125,7 @@ class ZView:
         self.detailing_thread: str | None = None
         # The group key and address of the object the detail view shows.
         self.detailing: tuple[str, int] | None = None
-        # Name of the open overlay ("help" or "messages"), or None.
+        # Name of the open overlay ("help", "messages" or "quit"), or None.
         self._overlay: str | None = None
         # The pattern line being edited, or None.
         self._prompt: TUILineEdit | None = None
@@ -148,6 +148,7 @@ class ZView:
         # Keys carry their own color: the frame and the headings are already
         # cyan, and the key is what the reader is looking for.
         self._help_popup = TUIPopup(" Help ", theme.ACTIVE, theme.PROGRESS_BAR_LOW, levels)
+        self._quit_popup = TUIPopup(" Quit ", theme.ERROR, theme.ACTIVE, levels)
 
         self.views: dict[ZViewState, BaseStateView] = {
             ZViewState.FATAL_ERROR: FatalErrorView(self, theme),
@@ -343,6 +344,7 @@ class ZView:
         popup, rows = {
             "messages": (self._log_popup, self._message_rows),
             "help": (self._help_popup, self._help_rows),
+            "quit": (self._quit_popup, self._quit_rows),
         }[self._overlay]
         popup.draw(self.stdscr, height, width, rows())
 
@@ -352,6 +354,10 @@ class ZView:
             return [PopupRow("--:--:--.-", "Nothing reported yet.")]
 
         return [PopupRow(entry.stamp(), entry.line(), entry.level) for entry in self.messages]
+
+    @staticmethod
+    def _quit_rows() -> list[PopupRow]:
+        return [PopupRow("q", "Quit ZView")]
 
     def _help_rows(self) -> list[PopupRow]:
         """The global bindings, then the ones the current view adds."""
@@ -490,8 +496,15 @@ class ZView:
             return
 
         if self._overlay:
+            # A q under the quit popup quits. Any other key closes the overlay.
+            if self._overlay == "quit" and key == SpecialCode.QUIT:
+                self.is_running = False
             self._overlay = None
             self.stdscr.clear()
+            return
+
+        if key == SpecialCode.QUIT:
+            self._overlay = "quit"
             return
 
         if key == SpecialCode.HELP:
