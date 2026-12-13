@@ -11,7 +11,13 @@ from zview.backend.base import AbstractScraper, CoreState
 from zview.backend.elf_inspector import ElfInspector
 from zview.backend.image import verify_target_image
 from zview.kernel import compat, fault
-from zview.kernel.fault import CoreRegisters, ExceptionFrame, FaultError, FaultStatus
+from zview.kernel.fault import (
+    CoreRegisters,
+    CoreStop,
+    ExceptionFrame,
+    FaultError,
+    FaultStatus,
+)
 from zview.kernel.group import Group
 from zview.kernel.groups import GROUPS
 from zview.kernel.layout import KernelLayout
@@ -29,6 +35,8 @@ class ZScraper:
         self._m_scraper: AbstractScraper = meta_scraper
         # The core is halted by ``halt``, until ``resume``.
         self.is_held = False
+        # Where ``catch_fatal`` put its breakpoint. None once it is cleared.
+        self._catch_at: int | None = None
 
         self._load_elf(elf_path)
 
@@ -297,14 +305,55 @@ class ZScraper:
         """
         if registers.pc.symbol not in fault.FATAL_PATH:
             return None
+        return self._frame_at(registers.psp)
 
+    def _frame_at(self, address: int) -> ExceptionFrame | None:
+        """Read an exception frame at ``address``. ``None`` if the words there are not one."""
         elf = self._elf_inspector
-        words = self._m_scraper.direct.read32(registers.psp, fault.EXCEPTION_FRAME_WORDS)
+        words = self._m_scraper.direct.read32(address, fault.EXCEPTION_FRAME_WORDS)
         r0, r1, r2, r3, r12, lr, pc, xpsr = words
         frame = ExceptionFrame(
-            registers.psp, r0, r1, r2, r3, r12, elf.locate_return(lr), elf.locate(pc), xpsr
+            address, r0, r1, r2, r3, r12, elf.locate_return(lr), elf.locate(pc), xpsr
         )
         return frame if frame.is_stacked(self._is_code) else None
+
+    def catch_fatal(self) -> None:
+        """
+        Set a breakpoint on ``z_fatal_error``. Raises ``FaultError`` on a
+        recording or when the ELF has no ``z_fatal_error``, and
+        ``ProbeUnsupported`` when the probe cannot set breakpoints.
+        """
+        if not self.is_live:
+            raise FaultError("A recording has no core to catch a fatal error on.")
+        try:
+            entry = self._elf_inspector.get_symbol_info(fault.FATAL_ENTRY, "address")[0]
+        except LookupError:
+            raise FaultError(f"The ELF has no {fault.FATAL_ENTRY}.") from None
+        self._m_scraper.direct.set_breakpoint(entry & ~1)
+        self._catch_at = entry & ~1
+
+    def caught_fatal(self) -> CoreStop | None:
+        """
+        Check whether the core stopped at the ``catch_fatal`` breakpoint. If
+        it did, mark it held, clear the breakpoint and return the fatal error.
+        If it stopped anywhere else, return ``None`` and leave it alone.
+        """
+        registers = self.read_registers()
+        if self._catch_at is None or registers.pc.address != self._catch_at:
+            return None
+
+        self.is_held = True
+        self._clear_catch()
+        names = self._elf_inspector.enumerators(*fault.REASON_ENUMS)
+        reason = registers.r0
+        return CoreStop(registers, self._frame_at(registers.r1), reason, names.get(reason))
+
+    def _clear_catch(self) -> None:
+        """Remove the ``catch_fatal`` breakpoint, if one is set."""
+        if self._catch_at is not None:
+            with contextlib.suppress(Exception):
+                self._m_scraper.direct.clear_breakpoint(self._catch_at)
+            self._catch_at = None
 
     def _poll_groups(self) -> dict:
         """
@@ -352,7 +401,8 @@ class ZScraper:
         self._m_scraper.__exit__(exc_type, exc_val, exc_tb)
 
     def release(self) -> None:
-        """Resume a core zview halted, so no disconnect leaves it stopped."""
+        """Clear zview's breakpoint, and resume the core if zview halted it."""
+        self._clear_catch()
         if self.is_held:
             with contextlib.suppress(Exception):
                 self.resume()

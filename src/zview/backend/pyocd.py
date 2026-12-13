@@ -18,6 +18,7 @@ from zview.backend.base import (
     CoreState,
     ProbeConnectFailure,
     ProbeReadFailure,
+    ProbeUnsupported,
     Read,
 )
 
@@ -86,6 +87,16 @@ class PyOCDScraper(AbstractScraper):
 
     def read_core_registers(self, names: Sequence[str]) -> list[int]:
         return self.target.read_core_registers_raw(list(names))
+
+    def set_breakpoint(self, at: int) -> None:
+        if not self.target.set_breakpoint(at, Target.BreakpointType.HW):
+            raise ProbeUnsupported(f"No hardware breakpoint left for {at:#x}.")
+        # pyOCD writes its breakpoints to the core only on a flush, which its own resume runs.
+        self.target.selected_core.bp_manager.flush()
+
+    def clear_breakpoint(self, at: int) -> None:
+        self.target.remove_breakpoint(at)
+        self.target.selected_core.bp_manager.flush()
 
     def read_bytes(self, at: int, amount: int) -> bytes:
         if self.target is None:

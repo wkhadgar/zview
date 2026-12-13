@@ -27,6 +27,8 @@ class JLinkScraper(AbstractScraper):
         # pylink takes the speed in kHz, and "auto" leaves it to the J-Link.
         self.speed = frequency // 1000 if frequency else "auto"
         self.ip_addr = ip
+        # Breakpoint handles from the J-Link, keyed by address.
+        self._breakpoints: dict[int, int] = {}
         # Each register's index, read from the J-Link once per connection.
         self._register_index: dict[str, int] | None = None
         if self.ip_addr and ":" not in self.ip_addr:
@@ -91,6 +93,13 @@ class JLinkScraper(AbstractScraper):
         except KeyError as e:
             raise ProbeUnsupported(f"The J-Link has no register {e.args[0]}.") from None
         return self.probe.register_read_multiple(wanted)
+
+    def set_breakpoint(self, at: int) -> None:
+        self._breakpoints[at] = self.probe.hardware_breakpoint_set(at, thumb=True)
+
+    def clear_breakpoint(self, at: int) -> None:
+        if (handle := self._breakpoints.pop(at, None)) is not None:
+            self.probe.breakpoint_clear(handle)
 
     def _register_indices(self) -> dict[str, int]:
         """Each register's index, by each word of its J-Link name in lower case."""

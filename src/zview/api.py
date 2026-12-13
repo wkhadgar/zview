@@ -23,7 +23,13 @@ from zview.backend.base import (
 from zview.cli import add_target_arguments, target_from_args
 from zview.core import Core, Status
 from zview.frames import Fatal, Frame, Notice, ReplayEnd
-from zview.kernel.fault import CoreRegisters, ExceptionFrame, FaultError, FaultStatus
+from zview.kernel.fault import (
+    CoreRegisters,
+    CoreStop,
+    ExceptionFrame,
+    FaultError,
+    FaultStatus,
+)
 from zview.kernel.symbols import SymbolError
 from zview.kinds import BY_KEY, KINDS
 from zview.selection import Selection
@@ -34,6 +40,7 @@ __all__ = [
     "KINDS",
     "Core",
     "CoreRegisters",
+    "CoreStop",
     "ExceptionFrame",
     "Fatal",
     "FaultError",

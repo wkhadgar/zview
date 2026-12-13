@@ -18,9 +18,11 @@ from zview.frames import Fatal, Frame, FrameHistory, Notice, ReplayEnd
 from zview.kernel.fault import (
     FATAL_EXCEPTIONS,
     CoreRegisters,
+    CoreStop,
     ExceptionFrame,
     FaultError,
     FaultStatus,
+    fatal_notice,
     state_notice,
     stuck_exception,
     summary,
@@ -95,6 +97,10 @@ class Core:
         # The exception active at the latest frame, and the fatal one it stays in.
         self._active_exception: int | None = None
         self._stuck_exception: int | None = None
+        # True once catch_fatal is called. A reattach sets the breakpoint again.
+        self.is_catching_fatal = False
+        # The fatal error the breakpoint caught. A reattach clears it.
+        self.last_stop: CoreStop | None = None
 
     def select(self, selection: Selection) -> None:
         """Show what ``selection`` reads, and read only that from a live target."""
@@ -268,6 +274,16 @@ class Core:
         with self._reading:
             self.scraper.resume()
 
+    def catch_fatal(self) -> None:
+        """
+        Stop the core when it enters Zephyr's fatal error path. When that
+        happens, ``last_stop`` is set and the poll pauses until ``resume``. Raises
+        ``FaultError`` or ``ProbeUnsupported`` if the breakpoint cannot be set.
+        """
+        with self._reading:
+            self.scraper.catch_fatal()
+        self.is_catching_fatal = True
+
     def read_registers(self) -> CoreRegisters:
         """The core registers of the core ``halt`` holds. Raises ``FaultError`` when not halted."""
         if not self.is_halted:
@@ -301,7 +317,10 @@ class Core:
         self.frames = FrameHistory()
         self._core_state = None
         self._active_exception = self._stuck_exception = None
+        self.last_stop = None
         self.scraper.reattach()
+        if self.is_catching_fatal:
+            self.scraper.catch_fatal()
         self.build = Build.of(self.scraper)
         self.refresh()
         self.status, self.last_fault = Status.IDLE, None
@@ -341,11 +360,17 @@ class Core:
         with self._reading:
             state = self.scraper.core_state()
             active = self.scraper.active_exception()
-            fault_line = None
+            fault_line = caught = None
             if state is CoreState.LOCKED_UP and state is not self._core_state:
                 with contextlib.suppress(FaultError):
                     fault_line = summary(self.scraper.read_fault())
-        if (text := state_notice(self._core_state, state, fault_line)) is not None:
+            is_new_halt = state is CoreState.HALTED and state is not self._core_state
+            if is_new_halt and self.is_catching_fatal and not self.is_halted:
+                caught = self.scraper.caught_fatal()
+        if caught is not None:
+            self.last_stop = caught
+            self._publish(Notice(fatal_notice(caught)))
+        elif (text := state_notice(self._core_state, state, fault_line)) is not None:
             self._publish(Notice(text, is_fault=state is CoreState.LOCKED_UP))
         self._core_state = state
 

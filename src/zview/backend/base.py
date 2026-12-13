@@ -401,6 +401,14 @@ class AbstractScraper(ABC):
         """The value of each core register in ``names``, read while halted."""
         raise ProbeUnsupported(f"{type(self).__name__} cannot read core registers.")
 
+    def set_breakpoint(self, at: int) -> None:
+        """Set a hardware breakpoint at ``at``. The core halts when it gets there."""
+        raise ProbeUnsupported(f"{type(self).__name__} cannot set a breakpoint.")
+
+    def clear_breakpoint(self, at: int) -> None:
+        """Remove the breakpoint at ``at``."""
+        raise ProbeUnsupported(f"{type(self).__name__} cannot clear a breakpoint.")
+
     @property
     def direct(self) -> "AbstractScraper":
         """The scraper that reads the probe itself, past any recording of it."""

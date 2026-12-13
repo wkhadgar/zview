@@ -797,6 +797,15 @@ class ElfInspector:
             return None
         return self._resolve_site(self._line_sites[index])
 
+    def enumerators(self, *enum_names: str) -> dict[int, str]:
+        """Map each value of the named enums to its name. A later enum wins on a shared value."""
+        names: dict[int, str] = {}
+        for enum_name in enum_names:
+            for entry in self._types.values():
+                if entry[0] == "scalar" and entry[2] == "enum" and entry[3] == enum_name:
+                    names.update(dict(entry[4]))
+        return names
+
     def containing_function(self, address: int) -> tuple[str, int] | None:
         """The function whose code holds ``address``: its name and its start, else ``None``."""
         starts, spans = self._function_spans

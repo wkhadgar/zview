@@ -9,7 +9,9 @@ from pathlib import Path
 from pyocd.utility.cmdline import convert_frequency
 
 from zview import profile
+from zview.backend.base import ProbeUnsupported
 from zview.frontend.zview_tui import tui_run
+from zview.kernel.fault import FaultError
 from zview.kernel.threads import USAGE_WINDOW_MAX
 from zview.kinds import KINDS
 from zview.logging_setup import configure as configure_logging
@@ -205,6 +207,12 @@ def register_commands(
     _add_period(p_live)
     _add_usage_window(p_live)
     _add_selection(p_live)
+    p_live.add_argument(
+        "--catch-faults",
+        action="store_true",
+        help="Stop the core with a hardware breakpoint when it enters Zephyr's fatal "
+        "error path, and keep it stopped until resumed.",
+    )
 
     p_record = _sub("record", "Capture a live session to a .ndjson.gz recording file.")
     _add_elf(p_record)
@@ -501,6 +509,11 @@ def _do_live(args) -> int:
         core.usage_window = args.usage_window
         for notice in core.build.missing:
             print(notice, file=sys.stderr)
+        if args.catch_faults:
+            try:
+                core.catch_fatal()
+            except (FaultError, ProbeUnsupported) as e:
+                print(f"Faults are not caught: {e}", file=sys.stderr)
         curses.wrapper(tui_run, core, args.period)
     return 0
 

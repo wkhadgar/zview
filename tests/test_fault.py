@@ -12,9 +12,11 @@ from zview.kernel.fault import (
     MMARVALID,
     XPSR_THUMB,
     CoreRegisters,
+    CoreStop,
     ExceptionFrame,
     FaultError,
     decode,
+    fatal_notice,
     state_notice,
     stuck_exception,
     summary,
@@ -131,6 +133,7 @@ def _halted_scraper(words: list[int]) -> ZScraper:
     scraper._elf_inspector.containing_function = lambda at: ("f", 0x1000) if at in CODE else None
     scraper._m_scraper = MagicMock()
     scraper._m_scraper.direct.read32.return_value = words
+    scraper._catch_at = None
     return scraper
 
 
@@ -191,9 +194,83 @@ def test_a_core_zview_halted_runs_again_before_the_probe_lets_go():
     scraper = object.__new__(ZScraper)
     scraper._m_scraper = MagicMock()
     scraper.is_held = False
+    scraper._catch_at = None
     scraper.halt()
 
     scraper.release()
 
     scraper._m_scraper.direct.resume.assert_called_once()
     assert not scraper.is_held
+
+
+def _caught(pc: int) -> ZScraper:
+    scraper = _halted_scraper([1, 2, 3, 4, 12, 0, 0x1100, XPSR_THUMB])
+    scraper._catch_at = 0x1800
+    scraper._elf_inspector.enumerators.return_value = {0x22: "K_ERR_ARM_USAGE_ILLEGAL_EXC_RETURN"}
+    registers = CoreRegisters(
+        0x22, 0x2000_3000, 0, Location(0), Location(pc), XPSR_THUMB, 0, 0x2000_2000
+    )
+    scraper.read_registers = lambda: registers
+    scraper.is_held = False
+    return scraper
+
+
+def test_a_core_halted_on_the_catch_is_held_with_its_reason_and_frame():
+    scraper = _caught(0x1800)
+
+    fatal = scraper.caught_fatal()
+
+    assert (fatal.reason, fatal.reason_name) == (0x22, "K_ERR_ARM_USAGE_ILLEGAL_EXC_RETURN")
+    assert fatal.frame.address == 0x2000_3000
+    scraper._m_scraper.direct.read32.assert_called_once_with(0x2000_3000, 8)
+    scraper._m_scraper.direct.clear_breakpoint.assert_called_once_with(0x1800)
+    assert scraper.is_held
+
+
+def test_a_core_halted_elsewhere_is_no_catch_and_keeps_the_breakpoint():
+    scraper = _caught(0x1200)
+
+    assert scraper.caught_fatal() is None
+    assert not scraper.is_held
+    scraper._m_scraper.direct.clear_breakpoint.assert_not_called()
+
+
+def test_a_release_clears_the_catch():
+    scraper = _caught(0x1200)
+
+    scraper.release()
+
+    scraper._m_scraper.direct.clear_breakpoint.assert_called_once_with(0x1800)
+
+
+@pytest.mark.parametrize(
+    ("name", "pc", "has_frame", "line"),
+    [
+        (
+            "K_ERR_ARM_USAGE_DIV_0",
+            Location(0x1A1C, "compute", offset=0x1C),
+            True,
+            "K_ERR_ARM_USAGE_DIV_0, detected in compute+0x1c",
+        ),
+        (
+            "K_ERR_ARM_USAGE_DIV_0",
+            Location(0x1A00, "compute"),
+            True,
+            "K_ERR_ARM_USAGE_DIV_0, detected in compute",
+        ),
+        (None, Location(0x2000_1234), True, "reason 0x22, detected in 0x20001234"),
+        ("K_ERR_ARM_USAGE_ILLEGAL_EXC_RETURN", None, False, "K_ERR_ARM_USAGE_ILLEGAL_EXC_RETURN"),
+    ],
+    ids=["offset", "function start", "unnamed outside code", "no frame"],
+)
+def test_a_fatal_error_reads_as_its_reason_and_where_it_faulted(name, pc, has_frame, line):
+    frame = (
+        ExceptionFrame(0x2000_3000, 0, 0, 0, 0, 0, Location(0), pc, XPSR_THUMB)
+        if has_frame
+        else None
+    )
+    registers = CoreRegisters(0x22, 0, 0, Location(0), Location(0), XPSR_THUMB, 0, 0)
+
+    notice = fatal_notice(CoreStop(registers, frame, 0x22, name))
+
+    assert notice == f"the core stopped on a fatal error: {line}"

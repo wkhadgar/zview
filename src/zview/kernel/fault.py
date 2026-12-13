@@ -82,6 +82,12 @@ XPSR_THUMB = 1 << 24
 # exception frame still at its PSP.
 FATAL_PATH = frozenset({"z_fatal_error", "k_sys_fatal_error_handler", "arch_system_halt"})
 
+# Zephyr calls this on every fatal error, with the reason in r0 and the exception frame in r1.
+FATAL_ENTRY = "z_fatal_error"
+
+# The enums that name a fatal error's reason: the kernel's, then the arch's.
+REASON_ENUMS = ("k_fatal_error_reason", "k_fatal_error_reason_arch")
+
 
 class FaultError(ValueError):
     """A fault status that cannot be read: on a recording, or a core without the registers."""
@@ -122,6 +128,20 @@ class ExceptionFrame:
         """
         pc = self.pc.address
         return bool(self.xpsr & XPSR_THUMB) and pc & 1 == 0 and is_code(pc)
+
+
+@dataclass(frozen=True)
+class CoreStop:
+    """
+    What zview read from a core halted at the ``z_fatal_error`` catch. ``frame``
+    is ``None`` when the words Zephyr passed in r1 are not an exception frame,
+    and ``reason_name`` is ``None`` when the ELF lacks the reason enums.
+    """
+
+    registers: CoreRegisters
+    frame: ExceptionFrame | None
+    reason: int | None = None
+    reason_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -210,3 +230,19 @@ def stuck_exception(previous: int | None, active: int | None) -> int | None:
     """
     is_stuck = active == previous and active in FATAL_EXCEPTIONS
     return active if is_stuck else None
+
+
+def fatal_notice(stop: CoreStop) -> str:
+    """One line about the fatal error that ``stop`` caught, for the message log and the MCP."""
+    reason = stop.reason_name or f"reason {stop.reason:#x}"
+    if stop.frame is None:
+        return f"the core stopped on a fatal error: {reason}"
+
+    pc = stop.frame.pc
+    places = (
+        (pc.symbol is None, f"{pc.address:#x}"),
+        (pc.offset == 0, pc.symbol),
+        (True, f"{pc.symbol}+{pc.offset:#x}"),
+    )
+    where = next(place for is_case, place in places if is_case)
+    return f"the core stopped on a fatal error: {reason}, detected in {where}"
