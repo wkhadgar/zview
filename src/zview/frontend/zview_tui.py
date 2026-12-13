@@ -507,6 +507,10 @@ class ZView:
             self.stdscr.clear()
             return
 
+        # The terminal sends an alt key as an ESC with the key right after it.
+        if key == SpecialCode.ESCAPE and self.stdscr.getch() != -1:
+            return
+
         if self._prompt is not None:
             self._edit_prompt(key)
             return

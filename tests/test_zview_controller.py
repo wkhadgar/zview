@@ -411,6 +411,7 @@ def test_escape_drops_the_pattern_line_and_enter_selects_it(app):
         ord("/"),
         *map(ord, "idle"),
         SpecialCode.ESCAPE,
+        -1,
         ord("/"),
         SpecialCode.DELETE,
         *map(ord, "maix"),
@@ -420,7 +421,7 @@ def test_escape_drops_the_pattern_line_and_enter_selects_it(app):
     ]
     app.stdscr.getch.side_effect = keys
 
-    for _ in keys:
+    for _ in keys[1:]:
         app.process_events()
 
     assert app.selection.include == ((None, "main"),)
@@ -434,6 +435,15 @@ def test_a_pattern_line_naming_an_unknown_group_keeps_the_patterns(app):
 
     assert app.selection == Selection()
     assert app.messages[-1].text == "Error: Unknown group thread"
+
+
+def test_an_alt_key_is_not_an_escape(app):
+    app.state = ZViewState.CORE_VIEW
+    app.stdscr.getch.side_effect = [SpecialCode.ESCAPE, ord("t")]
+
+    app.process_events()
+
+    assert app.state is ZViewState.CORE_VIEW
 
 
 @pytest.mark.parametrize(
