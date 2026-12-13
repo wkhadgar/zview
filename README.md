@@ -201,8 +201,10 @@ Options given on the command line win, and a command skips the options it does n
 | `--frames` | `record` | Recording upper bound, in data frames. |
 | `-i, --input` | `replay`, `dump` | Recording source path (`.ndjson.gz`). |
 | `--no-pacing` | `replay` | Drain the recording as fast as possible instead of honoring its wall-clock cadence. |
+| `--catch-faults` | `live` | Stop the core when Zephyr reports a fatal error, and hold it there until you resume it. |
 | `--frame` | `dump` | Which polling frame to emit (1-indexed; default: `2`, the first with CPU shares). |
 | `--json` | `dump` | Emit the frame as JSON on stdout. |
+| `--halt` | `dump` | Halt the core for the frame, and add its registers and backtrace to the dump. |
 
 <details>
 <summary><strong>Finding the right value for <code>-t</code></strong></summary>
@@ -249,6 +251,7 @@ In the TUI, navigate with **UP** and **DOWN** arrows from the default view:
 * **ENTER**: Get details for the selected thread or kernel object (hit ENTER again, or **Esc**, to return).
 * **S / I**: Sort the data and invert the sorting order.
 * **k**: Access the **Kernel Objects** view listing semaphores, mutexes, message queues, memory slabs, heaps, work queues and timers (hit k again to return).
+* **c**: Open the **Core** view, which shows why the core stopped, its backtrace and its stacked registers. In that view, **h** halts or resumes the core.
 * **x**: Mute the selected thread or object. It stays listed, dimmed, with its last values, and is no longer read. ZView still reads a muted thread's usage counter, because each CPU share is computed from the cycles of every thread. **ENTER** on a muted row unmutes it, so its detail view is tracked.
 * **/**: Edit the row patterns on the line `--match` takes: `GLOB`, `GROUP:GLOB`, or `!GLOB` and `GROUP:!GLOB` to exclude, comma separated. **ENTER** applies the line, **Esc** drops it.
 * **+ / -**: In the thread views, sum the CPU and load shares over twice or half the polls, from 1 up to 64. The bottom bar shows the count above 1.
@@ -320,6 +323,16 @@ A timer marks each frame running or stopped on a strip, as a mutex marks its con
 
 </details>
 
+### Catch your crashes
+
+When your firmware dies, ZView tells you where and why. The **Core** view opens by itself
+when the core hangs in a fault handler or locks up, or when `--catch-faults` stops it on
+Zephyr's fatal error. It names the reason, the faulting thread and the line that faulted,
+and walks the backtrace through the exception, down to the code that called it. Press
+**h** on a healthy core to halt it and see where it runs.
+
+![Core view](docs/assets/core_view.gif)
+
 ## Offline workflows
 
 ZView can record a live session to disk, replay it later without a probe, or emit a single frame as JSON for CI.
@@ -359,7 +372,7 @@ west zview dump -e build/zephyr/zephyr.elf -r jlink -t nRF5340_xxAA --json \
   | jq '.threads[] | select(.runtime.stack_watermark_percent > 80)'
 ```
 
-`dump` accepts either a live source (`-r`/`-t`) or a recording (`-i`). Omit `--json` for a human-readable one-shot dump. Use `--frame N` to emit the Nth polling frame instead of the second, the first with CPU shares.
+`dump` accepts either a live source (`-r`/`-t`) or a recording (`-i`). Omit `--json` for a human-readable one-shot dump. Use `--frame N` to emit the Nth polling frame instead of the second, the first with CPU shares. Add `--halt` to stop the core for the frame and include its registers and backtrace.
 
 > **Note:** Status messages (probe connect, ELF load) are emitted on stderr, so stdout stays clean for piping into `jq` or similar.
 
