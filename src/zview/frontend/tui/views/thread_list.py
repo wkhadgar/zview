@@ -272,8 +272,5 @@ class ThreadListView(BaseStateView):
 
                 return ZViewState.KERNEL_OBJECT_LIST_VIEW
 
-            case SpecialCode.QUIT:
-                self.controller.is_running = False
-
             case _:
                 return None

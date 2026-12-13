@@ -269,9 +269,6 @@ class KernelObjectListView(BaseStateView):
             case SpecialCode.KERNEL_OBJECTS:
                 return ZViewState.THREAD_LIST_VIEW
 
-            case SpecialCode.QUIT:
-                self.controller.is_running = False
-
             case _:
                 return None
 

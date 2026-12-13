@@ -198,6 +198,4 @@ class ThreadDetailView(BaseStateView):
             return ZViewState.THREAD_LIST_VIEW
         elif key in (SpecialCode.WIDER, SpecialCode.NARROWER):
             self.controller.scale_usage_window(key == SpecialCode.WIDER)
-        elif key == SpecialCode.QUIT:
-            self.controller.is_running = False
         return None

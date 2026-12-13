@@ -431,14 +431,6 @@ def test_k_returns_to_the_thread_list(controller, theme):
     assert view.handle_input(SpecialCode.KERNEL_OBJECTS) == ZViewState.THREAD_LIST_VIEW
 
 
-def test_quit_stops_the_controller(controller, theme):
-    view = KernelObjectListView(controller, theme)
-
-    view.handle_input(SpecialCode.QUIT)
-
-    assert controller.is_running is False
-
-
 def test_footer_lists_the_view_bindings(controller, theme):
     view = KernelObjectListView(controller, theme)
     parts = [p.strip() for p in view._footer_hint().rstrip().split("|")]

@@ -233,42 +233,14 @@ def test_thread_list_handle_input_enter_selects_and_transitions(controller, them
     assert controller.detailing_thread in {"main", "idle"}
 
 
-def test_thread_list_handle_input_quit_sets_running_false(controller, theme):
-    controller.is_running = True
-    view = ThreadListView(controller, theme)
-    view.handle_input(SpecialCode.QUIT)
-    assert controller.is_running is False
-
-
 def test_thread_detail_handle_input_enter_returns_to_list(controller, theme):
     view = ThreadDetailView(controller, theme)
     assert view.handle_input(SpecialCode.NEWLINE) is ZViewState.THREAD_LIST_VIEW
 
 
-def test_thread_detail_handle_input_quit(controller, theme):
-    controller.is_running = True
-    view = ThreadDetailView(controller, theme)
-    view.handle_input(SpecialCode.QUIT)
-    assert controller.is_running is False
-
-
 def test_heap_detail_handle_input_enter_returns_to_the_objects_list(controller, theme):
     view = HeapDetailView(controller, theme)
     assert view.handle_input(SpecialCode.NEWLINE) is ZViewState.KERNEL_OBJECT_LIST_VIEW
-
-
-def test_heap_detail_handle_input_quit(controller, theme):
-    controller.is_running = True
-    view = HeapDetailView(controller, theme)
-    view.handle_input(SpecialCode.QUIT)
-    assert controller.is_running is False
-
-
-def test_fatal_error_handle_input_quit(controller, theme):
-    controller.is_running = True
-    view = FatalErrorView(controller, theme)
-    view.handle_input(SpecialCode.QUIT)
-    assert controller.is_running is False
 
 
 def test_footer_hint_uses_label_for_compactness():
