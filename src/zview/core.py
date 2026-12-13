@@ -275,6 +275,17 @@ class Core:
         """The core is held halted by ``halt``; the poll reads no frame until ``resume``."""
         return self.scraper.is_held
 
+    @property
+    def run_state(self) -> str:
+        """Return what the core does now: halted, stuck, locked_up or running."""
+        states = (
+            (self.is_halted, "halted"),
+            (self._stuck_exception is not None, "stuck"),
+            (self.is_locked_up, "locked_up"),
+            (True, "running"),
+        )
+        return next(state for applies, state in states if applies)
+
     def halt(self) -> CoreStop:
         """
         Stop the core until ``resume``, between the poll's frames, and read

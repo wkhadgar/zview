@@ -154,7 +154,8 @@ def test_a_replayed_dump_shows_only_the_selected_groups():
         _REPLAY, period=0.001, selection=Selection(groups=frozenset({"heaps"}))
     )
 
-    assert set(frame) == {"heaps"}
+    assert set(frame) == {"heaps", "core"}
+    assert frame["core"] is None
 
 
 def test_record_session_roundtrip(tmp_path):

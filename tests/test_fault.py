@@ -15,6 +15,7 @@ from zview.kernel.fault import (
     CoreStop,
     ExceptionFrame,
     FaultError,
+    core_lines,
     decode,
     fatal_notice,
     is_thread_known,
@@ -23,7 +24,7 @@ from zview.kernel.fault import (
     stuck_exception,
     summary,
 )
-from zview.kernel.unwind import Backtrace
+from zview.kernel.unwind import Backtrace, Call
 from zview.orchestrator import ZScraper
 
 CODE = range(0x1000, 0x2000)
@@ -339,3 +340,41 @@ def test_each_missing_part_gets_its_reason(ipsr, has_frame, backtrace, thread, n
 
     assert len(lines) == len(notes)
     assert all(line.startswith(start) for line, start in zip(lines, notes, strict=True))
+
+
+@pytest.mark.parametrize(
+    ("state", "handler", "line"),
+    [
+        ("running", None, "core: running"),
+        ("stuck", "UsageFault", "core: stuck in its UsageFault handler"),
+        ("locked_up", None, "core: locked up"),
+        ("halted", None, "core: halted"),
+    ],
+)
+def test_the_core_line_says_what_the_core_does(state, handler, line):
+    assert core_lines(state, handler, None) == [line]
+
+
+def test_the_core_lines_give_a_caught_stop_and_its_calls():
+    halted_in = Location(0x1000_0020, "arch_system_halt", ("/z/kernel/fatal.c", 30), 0xE)
+    culprit = Location(0x1000_0100, "trap_inner", ("/app/main.c", 56))
+    registers = CoreRegisters(0, 0x22, 0, Location(0), halted_in, 6, 0, 0)
+    frame = ExceptionFrame(0x2000_0000, 0, 0, 0, 0, 0, Location(0), culprit, XPSR_THUMB)
+    backtrace = Backtrace((Call(halted_in), Call(culprit, is_exception_entry=True)), 0xFFFF_FFFD)
+    stop = CoreStop(registers, frame, backtrace, 0x2000_0A10, 0x22, "K_ERR_X")
+
+    assert core_lines("halted", None, stop) == [
+        "core: halted",
+        "stop: K_ERR_X, UsageFault, thread 0x20000a10, detected in trap_inner (main.c:56)",
+        "  #0 arch_system_halt+0xe (fatal.c:30)",
+        "  --- exception entry ---",
+        "  #1 trap_inner (main.c:56)",
+    ]
+
+
+def test_the_core_lines_place_a_halt_on_request_at_its_pc():
+    halted_in = Location(0x1000_0300, "k_cpu_idle", None, 4)
+    registers = CoreRegisters(0, 0, 0, Location(0), halted_in, 0, 0, 0)
+    stop = CoreStop(registers, None, Backtrace(()), None)
+
+    assert core_lines("halted", None, stop)[1] == "stop: halted in k_cpu_idle+0x4"

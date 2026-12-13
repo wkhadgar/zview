@@ -13,6 +13,8 @@ from zview.backend.image import verify_target_image
 from zview.backend.recording import RecordingScraper
 from zview.core import Core
 from zview.frames import Fatal, Frame, Notice, ReplayEnd
+from zview.kernel import fault
+from zview.kernel.fault import CoreStop
 from zview.kinds import KINDS
 from zview.orchestrator import ZScraper
 from zview.selection import Selection
@@ -20,12 +22,16 @@ from zview.target import Target
 
 
 def serialize_frame(frame: dict) -> dict:
-    """A polling frame's rows, each as its kind writes it to JSON."""
-    return {
+    """Return the frame's rows as their kinds write them to JSON, and its core when it has one."""
+    rows = {
         kind.key: [kind.to_json(info) for info in frame[kind.key]]
         for kind in KINDS
         if kind.key in frame
     }
+    if "core" not in frame:
+        return rows
+    core = frame["core"]
+    return rows | {"core": None if core is None else fault.core_to_json(**core)}
 
 
 def dump_single_frame(
@@ -34,11 +40,15 @@ def dump_single_frame(
     frame: int = 1,
     timeout: float | None = None,
     selection: Selection | None = None,
+    is_halted: bool = False,
 ) -> dict:
     """
     Return the Nth valid polling frame (1-indexed; default 1), with only the
     rows ``selection`` reads. A live target reads only those rows. A recording
     has the reads it was made with, so its frames are filtered after.
+    The frame's ``core`` key holds the core's state, handler, stop and thread name, or
+    ``None`` on a recording. With ``is_halted``, it halts the core before the
+    Nth frame and resumes it after.
     Raises ``ValueError`` for ``frame < 1``, ``RuntimeError`` on fatal scraper
     error or recording exhaustion, ``TimeoutError`` past ``timeout`` seconds.
     ``timeout`` defaults to ``max(5.0, frame * max(period, 0.1) * 5.0)``.
@@ -52,31 +62,69 @@ def dump_single_frame(
     with target.open(selection) as core:
         for notice in core.check(selection):
             print(notice, file=sys.stderr)
-        core.start(period)
         deadline = time.monotonic() + timeout
-        seen = 0
         try:
-            while time.monotonic() < deadline:
-                try:
-                    frame_data = core.events.get(timeout=0.1)
-                except queue.Empty:
-                    continue
-                match frame_data:
-                    case Fatal(text):
-                        raise RuntimeError(text)
-                    case Notice(text):
-                        print(text, file=sys.stderr)
-                    case ReplayEnd():
-                        raise RuntimeError(
-                            f"Recording has only {seen} frames; --frame {frame} out of range."
-                        )
-                    case Frame(groups):
-                        seen += 1
-                        if seen >= frame:
-                            return selection.keep(groups)
-            raise TimeoutError(f"No frame {frame} within {timeout} seconds")
+            if not is_halted:
+                core.start(period)
+                groups = _wait_frame(core, frame, frame, timeout, deadline)
+                return selection.keep(groups) | {"core": _core(core, None, groups)}
+
+            if frame > 1:
+                core.start(period, frames=frame - 1)
+                _wait_frame(core, frame - 1, frame, timeout, deadline)
+                core.stop()
+            stop = core.halt()
+            try:
+                core.poll()
+                groups = _wait_frame(core, 1, frame, timeout, deadline)
+                return selection.keep(groups) | {"core": _core(core, stop, groups)}
+            finally:
+                core.resume()
         finally:
             core.stop()
+
+
+def _wait_frame(core: Core, count: int, frame: int, timeout: float, deadline: float) -> dict:
+    """
+    Return the groups of the ``count``th frame ``core`` hands out, printing
+    its notices on stderr. The errors name ``frame`` and ``timeout``.
+    """
+    seen = 0
+    while time.monotonic() < deadline:
+        try:
+            item = core.events.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        match item:
+            case Fatal(text):
+                raise RuntimeError(text)
+            case Notice(text):
+                print(text, file=sys.stderr)
+            case ReplayEnd():
+                raise RuntimeError(
+                    f"Recording has only {seen} frames; --frame {frame} out of range."
+                )
+            case Frame(groups):
+                seen += 1
+                if seen >= count:
+                    return groups
+    raise TimeoutError(f"No frame {frame} within {timeout} seconds")
+
+
+def _core(core: Core, stop: CoreStop | None, groups: dict) -> dict | None:
+    """
+    Return the core's state, its stuck handler, ``stop`` and the name of the
+    stop's thread in ``groups``, or ``None`` on a recording.
+    """
+    if not core.is_live:
+        return None
+    address = stop.thread if stop is not None else None
+    return {
+        "state": core.run_state,
+        "handler": core.stuck_handler,
+        "stop": stop,
+        "thread_name": fault.thread_name(groups.get("threads", ()), address),
+    }
 
 
 def record_session(

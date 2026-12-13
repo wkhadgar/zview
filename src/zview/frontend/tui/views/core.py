@@ -7,7 +7,7 @@ import os
 import textwrap
 from typing import NamedTuple
 
-from zview.backend.base import Location, ProbeUnsupported
+from zview.backend.base import ProbeUnsupported
 from zview.frontend.tui.views.base import (
     BACK_KEYS,
     Any,
@@ -19,12 +19,14 @@ from zview.frontend.tui.views.base import (
 )
 from zview.frontend.tui.widgets import TUIBox, _fit_str
 from zview.kernel.fault import (
-    FATAL_EXCEPTIONS,
-    IPSR,
     CoreStop,
     FaultError,
+    file_line,
     place,
+    state_text,
+    stop_facts,
     stop_notes,
+    thread_name,
 )
 from zview.kernel.unwind import Call
 
@@ -40,19 +42,6 @@ class CallRow(NamedTuple):
     site: str
     index: int | None
     attr: int
-
-
-def _where(location: Location) -> str:
-    """Return the place of ``location`` with its file name and line, when the ELF has them."""
-    return place(location) if location.site is None else f"{place(location)}, {_site(location)}"
-
-
-def _site(location: Location) -> str:
-    """Return the file name and line of ``location``, or ``-`` when the ELF has none."""
-    if location.site is None:
-        return "-"
-    path, line = location.site
-    return f"{path.split('/')[-1]}:{line}"
 
 
 def _path_tree(path: str, base: str, rows: int) -> list[tuple[int, str, bool]]:
@@ -162,38 +151,22 @@ class CoreView(BaseStateView):
     def _state(self, stop: CoreStop | None) -> str:
         """Return a short phrase on what the core does now, for the footer."""
         core = self.controller.core
-        stuck = core.stuck_handler
         states = (
             (
                 core.is_halted and stop is not None and stop.reason is not None,
                 "Held at the fatal error",
             ),
             (core.is_halted, "Halted by ZView"),
-            (stuck is not None, f"Stuck in its {stuck} handler"),
-            (core.is_locked_up, "Locked up"),
-            (True, "Running"),
         )
-        return next(text for applies, text in states if applies)
+        held = next((text for applies, text in states if applies), None)
+        text = held or state_text(core.run_state, core.stuck_handler)
+        return text[0].upper() + text[1:]
 
     def _facts(self, stop: CoreStop | None, state: str) -> list[tuple[str, str]]:
         """Return the stop's facts as (title, value) pairs, or the core's state with no stop."""
         if stop is None:
             return [("Core", state)]
-
-        facts = []
-        if stop.reason is not None:
-            facts.append(("Reason", stop.reason_name or f"{stop.reason:#x}"))
-        exception = FATAL_EXCEPTIONS.get(stop.registers.xpsr & IPSR)
-        if exception is not None:
-            facts.append(("Exception", exception))
-        if stop.thread is not None:
-            name = self._listed_thread(stop.thread) or f"0x{stop.thread:08x}"
-            facts.append(("Thread", name))
-        if stop.reason is not None and stop.frame is not None:
-            facts.append(("Detected in", _where(stop.frame.pc)))
-        else:
-            facts.append(("Halted in", _where(stop.registers.pc)))
-        return facts
+        return stop_facts(stop, self._listed_thread(stop.thread))
 
     def _draw_facts(
         self, stdscr: curses.window, facts: list[tuple[str, str]], y: int, width: int, attr: int
@@ -230,8 +203,7 @@ class CoreView(BaseStateView):
 
     def _listed_thread(self, address: int | None) -> str | None:
         """Return the name of the thread at ``address`` if the thread list has it, else ``None``."""
-        threads = self.controller.frames.latest("threads")
-        return next((t.name for t in threads if t.location.address == address), None)
+        return thread_name(self.controller.frames.latest("threads"), address)
 
     def _call_rows(self, calls: tuple[Call, ...]) -> list[CallRow]:
         """
@@ -248,7 +220,7 @@ class CoreView(BaseStateView):
                 attr = self._bright_attr
             location = call.location
             name = location.symbol or f"0x{location.address:08x}"
-            rows.append(CallRow(name, _site(location), i, attr))
+            rows.append(CallRow(name, file_line(location) or "-", i, attr))
         return rows
 
     def _draw_calls(

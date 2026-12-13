@@ -8,7 +8,7 @@ and the core registers and exception frame read on a halt.
 """
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from zview.backend.base import CoreState, Location
 from zview.kernel.unwind import Backtrace
@@ -180,6 +180,18 @@ class CoreStop:
     reason: int | None = None
     reason_name: str | None = None
 
+    @property
+    def exception(self) -> str | None:
+        """Return the fatal exception the core was in when it stopped, or ``None``."""
+        return FATAL_EXCEPTIONS.get(self.registers.xpsr & IPSR)
+
+    @property
+    def reason_text(self) -> str | None:
+        """Return the reason's name, or its number when the ELF lacks names. ``None`` on a halt."""
+        if self.reason is None:
+            return None
+        return self.reason_name or f"reason {self.reason:#x}"
+
 
 @dataclass(frozen=True)
 class FaultStatus:
@@ -286,12 +298,11 @@ def fatal_notice(stop: CoreStop) -> str:
 
 def fatal_cause(stop: CoreStop) -> str | None:
     """Say which fatal error ``stop`` caught and where. ``None`` for a halt on request."""
-    if stop.reason is None:
+    if stop.reason_text is None:
         return None
-    reason = stop.reason_name or f"reason {stop.reason:#x}"
     if stop.frame is None:
-        return f"{reason}, with no exception frame"
-    return f"{reason}, detected in {place(stop.frame.pc)}"
+        return f"{stop.reason_text}, with no exception frame"
+    return f"{stop.reason_text}, detected in {place(stop.frame.pc)}"
 
 
 def is_thread_known(
@@ -348,3 +359,78 @@ def stop_notes(stop: CoreStop) -> tuple[str, ...]:
     )
     notes.append(next(text for applies, text in thread_notes if applies))
     return tuple(notes)
+
+
+def file_line(location: Location) -> str | None:
+    """Return the file name and line of ``location``, or ``None`` when the ELF has none."""
+    if location.site is None:
+        return None
+    path, line = location.site
+    return f"{path.split('/')[-1]}:{line}"
+
+
+def where(location: Location) -> str:
+    """Return ``location`` as symbol+offset, with its file name and line when the ELF has them."""
+    site = file_line(location)
+    return place(location) if site is None else f"{place(location)} ({site})"
+
+
+def state_text(state: str, handler: str | None) -> str:
+    """Return the run state ``Core.run_state`` gives, and its stuck ``handler``, as words."""
+    return {
+        "stuck": f"stuck in its {handler} handler",
+        "locked_up": "locked up",
+        "halted": "halted",
+        "running": "running",
+    }[state]
+
+
+def thread_name(threads: Sequence, address: int | None) -> str | None:
+    """Return the name of the thread row at ``address`` in ``threads``, or ``None``."""
+    return next((t.name for t in threads if t.location.address == address), None)
+
+
+def stop_facts(stop: CoreStop, name: str | None = None) -> list[tuple[str, str]]:
+    """
+    Return the stop's facts as (title, value) pairs: its reason, exception,
+    thread and place. The thread reads as ``name`` when given, else as its
+    address.
+    """
+    facts = [("Reason", stop.reason_text), ("Exception", stop.exception)]
+    if stop.thread is not None:
+        facts.append(("Thread", name or f"0x{stop.thread:08x}"))
+    if stop.reason is not None and stop.frame is not None:
+        facts.append(("Detected in", where(stop.frame.pc)))
+    else:
+        facts.append(("Halted in", where(stop.registers.pc)))
+    return [(title, value) for title, value in facts if value is not None]
+
+
+def core_to_json(
+    state: str, handler: str | None, stop: CoreStop | None, thread_name: str | None = None
+) -> dict:
+    """Return the core's state, stuck handler and stop as JSON."""
+    stop_json = None
+    if stop is not None:
+        stop_json = asdict(stop) | {"exception": stop.exception, "thread_name": thread_name}
+    return {"state": state, "handler": handler, "stop": stop_json}
+
+
+def core_lines(
+    state: str, handler: str | None, stop: CoreStop | None, thread_name: str | None = None
+) -> list[str]:
+    """Return the core's state as one line, then the stop's facts and calls, one line each."""
+    lines = [f"core: {state_text(state, handler)}"]
+    if stop is None:
+        return lines
+
+    facts = stop_facts(stop, thread_name)
+    titled = ("Thread", "Detected in", "Halted in")
+    words = [f"{title.lower()} {value}" if title in titled else value for title, value in facts]
+    lines.append("stop: " + ", ".join(words))
+    calls = stop.backtrace.calls if stop.backtrace is not None else ()
+    for i, call in enumerate(calls):
+        if call.is_exception_entry:
+            lines.append("  --- exception entry ---")
+        lines.append(f"  #{i} {where(call.location)}")
+    return lines

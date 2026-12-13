@@ -11,6 +11,7 @@ from pyocd.utility.cmdline import convert_frequency
 from zview import profile
 from zview.backend.base import ProbeUnsupported
 from zview.frontend.zview_tui import tui_run
+from zview.kernel import fault
 from zview.kernel.fault import FaultError
 from zview.kernel.threads import USAGE_WINDOW_MAX
 from zview.kinds import KINDS
@@ -280,6 +281,12 @@ def register_commands(
         action="store_true",
         help="Emit the frame as JSON on stdout.",
     )
+    p_dump.add_argument(
+        "--halt",
+        action="store_true",
+        help="Halt the core before the frame, read the frame, the registers and the "
+        "backtrace from it, and let it run again.",
+    )
     _add_period(p_dump)
     _add_selection(p_dump)
 
@@ -381,6 +388,9 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
 
     if args.cmd == "dump" and args.frame < 1:
         parser.error("dump: --frame must be >= 1.")
+
+    if args.cmd == "dump" and args.halt and args.input:
+        parser.error("dump: --halt needs a probe; a recording cannot be halted.")
 
 
 def _build_parser(
@@ -575,13 +585,18 @@ def _do_dump(args) -> int:
         period=args.period,
         frame=args.frame,
         selection=_selection(args),
+        is_halted=args.halt,
     )
     if args.json:
         print(json.dumps(serialize_frame(frame)))
-    else:
-        for kind in KINDS:
-            for info in frame.get(kind.key, []):
-                print(kind.dump(info))
+        return 0
+
+    for kind in KINDS:
+        for info in frame.get(kind.key, []):
+            print(kind.dump(info))
+    if frame.get("core") is not None:
+        for line in fault.core_lines(**frame["core"]):
+            print(line)
     return 0
 
 
