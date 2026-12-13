@@ -79,6 +79,9 @@ class SpecialCode:
     NARROWER = ord("-")
     BACKSPACE = ord("\b")
     DELETE = 127
+    CORE = ord("c")
+    HALT = ord("h")
+    TAB = ord("\t")
 
 
 # The bindings several views share.
@@ -99,6 +102,7 @@ class ZViewState(enum.Enum):
     THREAD_DETAIL_VIEW = 3
     KERNEL_OBJECT_LIST_VIEW = 6
     OBJECT_DETAIL_VIEW = 7
+    CORE_VIEW = 8
 
 
 class BaseStateView:
@@ -120,16 +124,16 @@ class BaseStateView:
         width: int,
         y: int,
     ):
-        is_error = self.controller.status_message.startswith("Error")
+        is_error = (
+            self.controller.status_message.startswith("Error") or self.controller.core.is_faulted
+        )
         attr = stdscr.getbkgd()
         attr = attr & ~0xFF if isinstance(attr, int) else attr[0]
         status_row = y
-        stdscr.addstr(
-            status_row,
-            0,
-            self.controller.status_message[:width],
-            (attr | self._error_attr) if is_error else attr,
-        )
+        text = self.controller.status_message
+        if len(text) > width:
+            text = text[: width - 1] + "…"
+        stdscr.addstr(status_row, 0, text, (attr | self._error_attr) if is_error else attr)
 
     def _render_frame(
         self,
@@ -221,7 +225,7 @@ class BaseStateView:
         parts = [f"{b.label}: {b.key}" for b in bindings[: self._MAX_FOOTER_HINTS]]
         if len(bindings) > self._MAX_FOOTER_HINTS:
             parts.append("…")
-        parts.insert(0, "Help: ?")
+        parts[0:0] = ["Help: ?", *(f"{b.label}: {b.key}" for b in self.controller.pinned_keys())]
         return " | ".join(parts) + " "
 
     @abstractmethod

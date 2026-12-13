@@ -13,7 +13,23 @@ from pyocd.core.helpers import ConnectHelper
 from pyocd.core.session import Session
 from pyocd.core.target import Target
 
-from zview.backend.base import AbstractScraper, ProbeConnectFailure, ProbeReadFailure, Read
+from zview.backend.base import (
+    AbstractScraper,
+    CoreState,
+    ProbeConnectFailure,
+    ProbeReadFailure,
+    ProbeUnsupported,
+    Read,
+)
+
+# A sleeping core waits for an interrupt, and runs on after it.
+_CORE_STATES = {
+    Target.State.RUNNING: CoreState.RUNNING,
+    Target.State.SLEEPING: CoreState.RUNNING,
+    Target.State.HALTED: CoreState.HALTED,
+    Target.State.LOCKUP: CoreState.LOCKED_UP,
+    Target.State.RESET: CoreState.RESET,
+}
 
 # A read32 or read64 of up to this many words is queued word by word. A longer
 # one is a block read, which moves each word in fewer bytes than a queued
@@ -57,6 +73,30 @@ class PyOCDScraper(AbstractScraper):
 
         self.session.close()
         self._is_connected = False
+
+    def core_state(self) -> CoreState | None:
+        if self.target is None:
+            return None
+        return _CORE_STATES.get(self.target.get_state())
+
+    def halt(self) -> None:
+        self.target.halt()
+
+    def resume(self) -> None:
+        self.target.resume()
+
+    def read_core_registers(self, names: Sequence[str]) -> list[int]:
+        return self.target.read_core_registers_raw(list(names))
+
+    def set_breakpoint(self, at: int) -> None:
+        if not self.target.set_breakpoint(at, Target.BreakpointType.HW):
+            raise ProbeUnsupported(f"No hardware breakpoint left for {at:#x}.")
+        # pyOCD writes its breakpoints to the core only on a flush, which its own resume runs.
+        self.target.selected_core.bp_manager.flush()
+
+    def clear_breakpoint(self, at: int) -> None:
+        self.target.remove_breakpoint(at)
+        self.target.selected_core.bp_manager.flush()
 
     def read_bytes(self, at: int, amount: int) -> bytes:
         if self.target is None:

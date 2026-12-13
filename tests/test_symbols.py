@@ -69,6 +69,7 @@ def _scraper(found: list) -> ZScraper:
     scraper._elf_inspector = MagicMock(types=TYPES, type_size=_size)
     scraper._elf_inspector.globals_named.return_value = found
     scraper._m_scraper = MagicMock()
+    scraper._m_scraper.direct = scraper._m_scraper
     scraper._m_scraper.read_bytes.return_value = b"\x02"
     scraper._endianess = "little"
     return scraper

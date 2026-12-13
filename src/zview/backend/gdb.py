@@ -6,6 +6,7 @@
 
 import contextlib
 import logging
+import re
 import socket
 import struct
 import sys
@@ -17,9 +18,23 @@ from zview.backend.base import (
     ProbeReadError,
     ProbeReadMalformed,
     ProbeReadTimeout,
+    ProbeUnsupported,
 )
 
 logger = logging.getLogger("zview.scraper")
+
+# The tags of a target description that number registers, and their attributes.
+_XML_TAG = re.compile(r'<(xi:include|reg)\s([^>]*)>')
+_XML_ATTRIBUTE = re.compile(r'(\w+)="([^"]*)"')
+
+# gdb's ARM numbers for a stub without a target description: xPSR sits where cpsr was.
+_CLASSIC_ARM_NUMBERS = {
+    **{f"r{n}": n for n in range(13)},
+    "sp": 13,
+    "lr": 14,
+    "pc": 15,
+    "xpsr": 25,
+}
 
 
 class GDBScraper(AbstractScraper):
@@ -40,12 +55,32 @@ class GDBScraper(AbstractScraper):
         self._is_running = False
         # The stub expects a '+' for each reply.
         self._is_acking = True
+        # A halt asked for: a batch then leaves the target stopped.
+        self._is_held = False
+        # Each register's number in the stub's 'p' packets, read once per connection.
+        self._register_numbers: dict[str, int] | None = None
 
     def begin_batch(self):
         self._halt()
 
     def end_batch(self):
+        if not self._is_held:
+            self._resume()
+
+    def halt(self) -> None:
+        self._halt()
+        self._is_held = True
+
+    def resume(self) -> None:
+        self._is_held = False
         self._resume()
+
+    def read_core_registers(self, names: Sequence[str]) -> list[int]:
+        numbers = self._numbers()
+        missing = [name for name in names if name not in numbers]
+        if missing:
+            raise ProbeUnsupported(f"The GDB server has no register {', '.join(missing)}.")
+        return [self._read_register(numbers[name]) for name in names]
 
     def connect(self):
         """
@@ -87,6 +122,8 @@ class GDBScraper(AbstractScraper):
             ) from e
 
         self._is_running = False
+        self._is_held = False
+        self._register_numbers = None
         self._is_connected = True
         print(f"Connected to GDB server at {self.host}:{self.port}", file=sys.stderr)
         logger.info("Connected to GDB server at %s:%d", self.host, self.port)
@@ -227,6 +264,62 @@ class GDBScraper(AbstractScraper):
             raise ProbeReadMalformed(f"Malformed hex response at {hex(addr)}: {resp!r}") from e
 
         return raw[:length]
+
+    def _numbers(self) -> dict[str, int]:
+        """Each register's number, from the stub's target XML or else gdb's classic ARM ones."""
+        if self._register_numbers is None:
+            numbers: dict[str, int] = {}
+            self._number_registers("target.xml", numbers, 0)
+            self._register_numbers = numbers or dict(_CLASSIC_ARM_NUMBERS)
+        return self._register_numbers
+
+    def _number_registers(self, annex: str, numbers: dict[str, int], number: int) -> int:
+        """
+        Number the registers of the ``annex`` XML into ``numbers``, following
+        its includes in order. Each register takes the number after the last
+        one, unless it gives its own regnum. Returns the next number.
+        """
+        for tag, attributes in _XML_TAG.findall(self._read_features(annex)):
+            fields = dict(_XML_ATTRIBUTE.findall(attributes))
+            if tag == "xi:include":
+                number = self._number_registers(fields["href"], numbers, number)
+                continue
+            number = int(fields.get("regnum", number))
+            numbers[fields["name"]] = number
+            number += 1
+        return number
+
+    def _read_features(self, annex: str) -> str:
+        """The ``annex`` file of the stub's target description, empty when it has none."""
+        text = b''
+        while True:
+            self._send_packet(
+                f'qXfer:features:read:{annex}:{len(text):x},{self._MAX_READ_BYTES:x}'.encode()
+            )
+            reply = self._read_response()
+            if reply[:1] not in (b'm', b'l'):
+                return ''
+            text += reply[1:]
+            if reply[:1] == b'l':
+                return text.decode()
+
+    def _read_register(self, number: int) -> int:
+        """Execute one ``p<number>`` and return the register's value."""
+        self._send_packet(f'p{number:x}'.encode())
+        try:
+            resp = self._read_response()
+        except TimeoutError as e:
+            raise ProbeReadTimeout(f"Timeout reading register {number}.") from e
+
+        if not resp or resp.startswith(b'E'):
+            raise ProbeReadError(f"GDB error reading register {number}: {resp.decode()}")
+
+        try:
+            raw = bytes.fromhex(resp.decode('ascii'))
+        except ValueError as e:
+            raise ProbeReadMalformed(f"Malformed register {number}: {resp!r}") from e
+
+        return int.from_bytes(raw, 'little' if self.endianess == '<' else 'big')
 
     def read_bytes(self, at: int, amount: int = 1) -> bytes:
         return self._read_mem_raw(at, amount)

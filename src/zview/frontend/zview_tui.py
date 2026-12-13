@@ -21,6 +21,7 @@ from zview.frontend.tui.views.base import (
     ZViewState,
     ZViewTUIAttributes,
 )
+from zview.frontend.tui.views.core import CoreView
 from zview.frontend.tui.views.fatal_error import FatalErrorView
 from zview.frontend.tui.views.heap_detail import HeapDetailView
 from zview.frontend.tui.views.kernel_object_detail import ObjectDetailView
@@ -34,7 +35,12 @@ from zview.frontend.tui.views.thread_list import ThreadListView
 from zview.frontend.tui.views.timer_detail import TimerDetailView
 from zview.frontend.tui.views.workq_detail import WorkqDetailView
 from zview.frontend.tui.widgets import PopupRow, TUILineEdit, TUIPopup
+from zview.kernel.fault import CoreStop
 from zview.selection import Selection
+
+CORE_KEYS = Keybind(
+    "c", "Core", "Open the core view: why the core stopped, its backtrace and its registers"
+)
 
 _GLOBAL_KEYBINDINGS: list[Keybind] = [
     Keybind("?", "Help", "Toggle this help overlay"),
@@ -45,6 +51,7 @@ _GLOBAL_KEYBINDINGS: list[Keybind] = [
         "Edit the row patterns: GLOB, GROUP:GLOB, !GLOB, GROUP:!GLOB, comma separated",
     ),
     Keybind("R", "Reload", "Re-parse the ELF and reattach the probe (full cycle)"),
+    CORE_KEYS,
     Keybind("q", "Quit", "Exit ZView: press q, then q again to confirm"),
 ]
 
@@ -129,6 +136,8 @@ class ZView:
         self._overlay: str | None = None
         # The pattern line being edited, or None.
         self._prompt: TUILineEdit | None = None
+        # The stop and the fault state the core view last opened on.
+        self._core_seen: tuple[CoreStop | None, bool] = (None, False)
 
         theme = theme or self._init_curses()
         self._theme = theme
@@ -152,6 +161,7 @@ class ZView:
 
         self.views: dict[ZViewState, BaseStateView] = {
             ZViewState.FATAL_ERROR: FatalErrorView(self, theme),
+            ZViewState.CORE_VIEW: CoreView(self, theme),
             ZViewState.THREAD_LIST_VIEW: ThreadListView(self, theme),
             ZViewState.THREAD_DETAIL_VIEW: ThreadDetailView(self, theme),
             ZViewState.KERNEL_OBJECT_LIST_VIEW: KernelObjectListView(self, theme),
@@ -455,6 +465,12 @@ class ZView:
         for notice in notices:
             self.report(notice)
 
+    def pinned_keys(self) -> list[Keybind]:
+        """Return the global keys every footer shows: c after a crash, except on the core view."""
+        stop = self.core.last_stop
+        is_crashed = self.core.is_faulted or (stop is not None and stop.reason is not None)
+        return [CORE_KEYS] if is_crashed and self.state is not ZViewState.CORE_VIEW else []
+
     def has_kernel_objects(self) -> bool:
         """True while a group the objects view and the selection read is available."""
         return any(
@@ -491,6 +507,10 @@ class ZView:
             self.stdscr.clear()
             return
 
+        # The terminal sends an alt key as an ESC with the key right after it.
+        if key == SpecialCode.ESCAPE and self.stdscr.getch() != -1:
+            return
+
         if self._prompt is not None:
             self._edit_prompt(key)
             return
@@ -515,6 +535,13 @@ class ZView:
             self._overlay = "messages"
             return
 
+        if key == SpecialCode.CORE:
+            if self.core.is_live:
+                self.transition_to(ZViewState.CORE_VIEW)
+            else:
+                self.report("The core view needs a live target.")
+            return
+
         if key == SpecialCode.RECONNECT:
             self.attempt_reconnect()
             return
@@ -534,11 +561,26 @@ class ZView:
                 self.report(f"TARGET LOST\n\n{text}")
             case ReplayEnd():
                 self.report("Recording ended; replay complete.")
-            case Notice(text):
+            case Notice(text, is_fault=True):
                 self.report(f"Error: {text}")
+            case Notice(text):
+                self.report(text)
             case Frame():
-                self.status_message = f"Running{'.' * (self.update_count % 4)}"
+                fault = " (fault detected)" if self.core.is_faulted else ""
+                running = f"Running{'.' * (self.update_count % 4)}".ljust(len("Running..."))
+                self.status_message = f"{running}{fault}"
                 self.update_count += 1
+        if isinstance(data, Frame | Notice):
+            self._open_core_view_on_news()
+
+    def _open_core_view_on_news(self) -> None:
+        """Open the core view for each new stop, and each time the core gets stuck or locks up."""
+        stop, is_faulted = self.core.last_stop, self.core.is_faulted
+        seen_stop, was_faulted = self._core_seen
+        self._core_seen = (stop, is_faulted)
+        is_news = (stop is not None and stop is not seen_stop) or (is_faulted and not was_faulted)
+        if is_news and self.state not in (ZViewState.CORE_VIEW, ZViewState.FATAL_ERROR):
+            self.transition_to(ZViewState.CORE_VIEW)
 
     def run(self, inspection_period):
         """
