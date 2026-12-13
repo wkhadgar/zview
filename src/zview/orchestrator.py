@@ -386,8 +386,12 @@ class ZScraper:
         elf = self._elf_inspector
         words = self._m_scraper.direct.read32(address, fault.EXCEPTION_FRAME_WORDS)
         r0, r1, r2, r3, r12, lr, pc, xpsr = words
+        scratch = {"r0": r0, "r1": r1, "r2": r2, "r3": r3, "r12": r12}
+        holders = {
+            name: held for name, value in scratch.items() if (held := elf.holder(value)) is not None
+        }
         frame = ExceptionFrame(
-            address, r0, r1, r2, r3, r12, elf.locate_return(lr), elf.locate(pc), xpsr
+            address, r0, r1, r2, r3, r12, elf.locate_return(lr), elf.locate(pc), xpsr, holders
         )
         return frame if frame.is_stacked(self._is_code) else None
 

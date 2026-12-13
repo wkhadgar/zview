@@ -8,7 +8,7 @@ and the core registers and exception frame read on a halt.
 """
 
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from zview.backend.base import CoreState, Location
 from zview.kernel.unwind import Backtrace
@@ -37,6 +37,12 @@ FATAL_EXCEPTIONS = {
     7: "SecureFault",
     11: "SVCall",
 }
+
+# The other exceptions an IPSR names below 16. From 16 up it names interrupt n - 16.
+SYSTEM_EXCEPTIONS = {1: "Reset", 12: "DebugMonitor", 14: "PendSV", 15: "SysTick"}
+
+# The xPSR condition flags, by bit.
+XPSR_FLAGS = ((31, "N"), (30, "Z"), (29, "C"), (28, "V"), (27, "Q"))
 
 MMARVALID = 1 << 7
 BFARVALID = 1 << 15
@@ -152,6 +158,8 @@ class ExceptionFrame:
     lr: Location
     pc: Location
     xpsr: int
+    # The function or object each of r0 to r3 and r12 falls in, for those that fall in one.
+    holders: dict[str, Location] = field(default_factory=dict)
 
     def is_stacked(self, is_code: Callable[[int], bool]) -> bool:
         """
@@ -388,6 +396,51 @@ def state_text(state: str, handler: str | None) -> str:
 def thread_name(threads: Sequence, address: int | None) -> str | None:
     """Return the name of the thread row at ``address`` in ``threads``, or ``None``."""
     return next((t.name for t in threads if t.location.address == address), None)
+
+
+def exception_name(number: int) -> str:
+    """Return the name of exception ``number``, as the IPSR gives it."""
+    names = (
+        (number == 0, "Thread mode"),
+        (number >= 16, f"IRQ {number - 16}"),
+        (number in FATAL_EXCEPTIONS, FATAL_EXCEPTIONS.get(number)),
+        (True, SYSTEM_EXCEPTIONS.get(number, f"exception {number}")),
+    )
+    return next(name for is_case, name in names if is_case)
+
+
+def xpsr_text(xpsr: int) -> str:
+    """Return a stacked xPSR as words: the exception the code ran in, and the flags set."""
+    flags = [flag for bit, flag in XPSR_FLAGS if xpsr >> bit & 1]
+    return ", ".join([exception_name(xpsr & IPSR), *flags])
+
+
+def register_place(value: int, holder: Location | None, threads: Sequence) -> str | None:
+    """
+    Return where a scratch register's ``value`` falls, as words for the core
+    view, or ``None`` to show the value alone. ``holder`` is the function or
+    object of the ELF that holds the value, and ``threads`` the thread rows,
+    each with its ``name``, ``stack_start``, ``stack_size`` and the
+    ``location`` of its k_thread.
+    """
+    if holder is None:
+        start, in_holder = None, None
+    else:
+        start, in_holder = holder.address - holder.offset, f"in {place(holder)}"
+    in_stack = next(
+        (
+            f"in {t.name}'s stack"
+            for t in threads
+            if t.stack_start is not None
+            and t.stack_size
+            and t.stack_start <= value < t.stack_start + t.stack_size
+        ),
+        None,
+    )
+    in_thread = next(
+        (f"in {t.name}'s thread" for t in threads if t.location.address == start), None
+    )
+    return in_stack or in_thread or in_holder
 
 
 def stop_facts(stop: CoreStop, name: str | None = None) -> list[tuple[str, str]]:

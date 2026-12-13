@@ -4,7 +4,7 @@
 
 import pytest
 
-from zview.frontend.tui.views.core import _path_tree
+from zview.frontend.tui.views.core import RegisterCell, _path_tree
 
 BASE = "/ws/app/build/zephyr"
 FULL = [(0, "/ws/", False), (1, "zephyr/", False), (2, "kernel/", False), (3, "fatal.c", True)]
@@ -34,3 +34,11 @@ def test_a_path_outside_the_base_hangs_from_the_filesystem_root():
 
 def test_a_relative_path_has_no_root_row():
     assert _path_tree("kernel/fatal.c", BASE, 4) == [(0, "kernel/", False), (1, "fatal.c", True)]
+
+
+@pytest.mark.parametrize(
+    ("room", "shown"),
+    [(20, "(in main's stack)"), (10, "(in main…)"), (3, "")],
+)
+def test_a_register_note_is_cut_to_its_room(room, shown):
+    assert RegisterCell("r0", "0x20002010", "in main's stack").shown_note(room) == shown

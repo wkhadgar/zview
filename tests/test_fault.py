@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from zview.backend.base import CoreState, Location
+from zview.backend.base import CoreState, Location, ThreadInfo
 from zview.kernel.fault import (
     BFARVALID,
     MMARVALID,
@@ -19,10 +19,12 @@ from zview.kernel.fault import (
     decode,
     fatal_notice,
     is_thread_known,
+    register_place,
     state_notice,
     stop_notes,
     stuck_exception,
     summary,
+    xpsr_text,
 )
 from zview.kernel.unwind import Backtrace, Call
 from zview.orchestrator import ZScraper
@@ -378,3 +380,38 @@ def test_the_core_lines_place_a_halt_on_request_at_its_pc():
     stop = CoreStop(registers, None, Backtrace(()), None)
 
     assert core_lines("halted", None, stop)[1] == "stop: halted in k_cpu_idle+0x4"
+
+
+_THREADS = [
+    ThreadInfo(Location(0x2000_1000), 0x2000_2000, 0x400, "main", None),
+    ThreadInfo(Location(0x2000_1100), None, None, "slab_id", None),
+]
+
+
+@pytest.mark.parametrize(
+    ("value", "holder", "text"),
+    [
+        (0x2000_2010, Location(0x2000_2010, "z_main_stack", None, 0x10), "in main's stack"),
+        (
+            0x2000_1118,
+            Location(0x2000_1118, "_k_thread_obj_slab_id", None, 0x18),
+            "in slab_id's thread",
+        ),
+        (0x1000_0104, Location(0x1000_0104, "trap_inner", None, 4), "in trap_inner+0x4"),
+        (0x1, None, None),
+    ],
+)
+def test_a_register_value_is_placed_by_the_first_thing_that_holds_it(value, holder, text):
+    assert register_place(value, holder, _THREADS) == text
+
+
+@pytest.mark.parametrize(
+    ("xpsr", "text"),
+    [
+        (0x0910_0000, "Thread mode, Q"),
+        (0x6100_0006, "UsageFault, Z, C"),
+        (0x0100_0021, "IRQ 17"),
+    ],
+)
+def test_a_stacked_xpsr_reads_as_its_exception_and_flags(xpsr, text):
+    assert xpsr_text(xpsr) == text

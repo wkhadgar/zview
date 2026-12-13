@@ -23,10 +23,12 @@ from zview.kernel.fault import (
     FaultError,
     file_line,
     place,
+    register_place,
     state_text,
     stop_facts,
     stop_notes,
     thread_name,
+    xpsr_text,
 )
 from zview.kernel.unwind import Call
 
@@ -66,12 +68,35 @@ def _path_tree(path: str, base: str, rows: int) -> list[tuple[int, str, bool]]:
     return [shown[0], (1, "…/", False), *((d - shift, part, f) for d, part, f in kept)]
 
 
-def _column_widths(grid: list[list[tuple[str, str]]]) -> list[tuple[int, int]]:
-    """Return each grid column's widest name and widest value."""
-    return [
-        (max(len(row[col][0]) for row in grid), max(len(row[col][1]) for row in grid))
-        for col in range(len(grid[0]))
-    ]
+class RegisterCell(NamedTuple):
+    """A stacked register: its name, its value, and a dim note on it, empty for none."""
+
+    name: str
+    value: str
+    note: str = ""
+
+    @property
+    def width(self) -> int:
+        """The columns the value and its whole note take."""
+        return len(self.value) + (len(self.note) + 3 if self.note else 0)
+
+    def shown_note(self, room: int) -> str:
+        """Return the note in parentheses, cut to ``room`` columns, or "" if none fits."""
+        note = f"({self.note})"
+        cuts = (
+            (not self.note or room < 4, ""),
+            (len(note) <= room, note),
+            (True, f"({self.note[: room - 3]}…)"),
+        )
+        return next(text for is_case, text in cuts if is_case)
+
+
+def _column_widths(grid: list[list[RegisterCell]]) -> tuple[list[int], list[int]]:
+    """Return each grid column's widest name, and its widest whole cell."""
+    columns = range(len(grid[0]))
+    name_ws = [max(len(row[col].name) for row in grid) for col in columns]
+    cell_ws = [name_ws[col] + 1 + max(row[col].width for row in grid) for col in columns]
+    return name_ws, cell_ws
 
 
 class CoreView(BaseStateView):
@@ -314,35 +339,45 @@ class CoreView(BaseStateView):
             stdscr.addstr(top + i, x + label_w + indent, "└ ", self._dim_attr)
             stdscr.addstr(top + i, x + label_w + indent + 2, part[: value_room - indent - 2], attr)
 
-    def _register_grid(self, stop: CoreStop, width: int) -> list[list[tuple[str, str]]]:
+    def _register_grid(self, stop: CoreStop, width: int) -> list[list[RegisterCell]]:
         """
-        Return the stacked registers as rows of (name, value) cells. Use four
-        columns if they fit, else two, else one, so no value is cut.
+        Return the stacked registers as rows of four cells if each fits whole
+        in its share of ``width``, else as rows of two.
         """
         frame = stop.frame
         if frame is None:
             return []
+        threads = self.controller.frames.latest("threads")
+        scratch = (
+            ("r0", frame.r0),
+            ("r1", frame.r1),
+            ("r2", frame.r2),
+            ("r3", frame.r3),
+            ("r12", frame.r12),
+        )
         cells = [
-            ("r0", f"0x{frame.r0:08x}"),
-            ("r1", f"0x{frame.r1:08x}"),
-            ("r2", f"0x{frame.r2:08x}"),
-            ("r3", f"0x{frame.r3:08x}"),
-            ("r12", f"0x{frame.r12:08x}"),
-            ("lr", place(frame.lr)),
-            ("pc", place(frame.pc)),
-            ("xpsr", f"0x{frame.xpsr:08x}"),
+            *(
+                RegisterCell(
+                    name,
+                    f"0x{value:08x}",
+                    register_place(value, frame.holders.get(name), threads) or "",
+                )
+                for name, value in scratch
+            ),
+            RegisterCell("lr", place(frame.lr)),
+            RegisterCell("pc", place(frame.pc)),
+            RegisterCell("xpsr", f"0x{frame.xpsr:08x}", xpsr_text(frame.xpsr)),
         ]
-        for columns in (4, 2):
-            grid = [cells[i : i + columns] for i in range(0, len(cells), columns)]
-            cells_w = sum(name_w + 1 + value_w for name_w, value_w in _column_widths(grid))
-            if cells_w + 3 * (columns - 1) <= width - 4:
-                return grid
-        return [[cell] for cell in cells]
+        wide = [cells[i : i + 4] for i in range(0, len(cells), 4)]
+        _, cell_ws = _column_widths(wide)
+        if all(cell_w < (width - 4) // 4 for cell_w in cell_ws):
+            return wide
+        return [cells[i : i + 2] for i in range(0, len(cells), 2)]
 
     def _draw_registers(
         self,
         stdscr: curses.window,
-        grid: list[list[tuple[str, str]]],
+        grid: list[list[RegisterCell]],
         y: int,
         height: int,
         width: int,
@@ -353,23 +388,23 @@ class CoreView(BaseStateView):
             return
 
         columns = len(grid[0])
-        widths = _column_widths(grid)
-        cell_ws = [name_w + 1 + value_w for name_w, value_w in widths]
         share = (width - 4) // columns
+        name_ws, cell_ws = _column_widths(grid)
         is_even = all(cell_w < share for cell_w in cell_ws)
         starts = [
-            2 + col * share + (share - cell_ws[col]) // 2
-            if is_even
-            else 2 + sum(cell_ws[:col]) + 3 * col
+            2 + col * share + ((share - cell_ws[col]) // 2 if is_even else 0)
             for col in range(columns)
         ]
         for r, row in enumerate(grid):
-            for col, (name, value) in enumerate(row):
-                name_w = widths[col][0]
+            for col, cell in enumerate(row):
                 x = starts[col]
-                stdscr.addstr(y + 1 + r, x, f"{name:>{name_w}}", self._dim_attr)
-                room = width - 2 - (x + name_w + 1)
-                stdscr.addstr(y + 1 + r, x + name_w + 1, value[:room], curses.A_BOLD)
+                stdscr.addstr(y + 1 + r, x, f"{cell.name:>{name_ws[col]}}", self._dim_attr)
+                x += name_ws[col] + 1
+                end = min(width - 2, 2 + (col + 1) * share - 1)
+                stdscr.addstr(y + 1 + r, x, cell.value[: max(0, width - 2 - x)], curses.A_BOLD)
+                note = cell.shown_note(end - x - len(cell.value) - 1)
+                if note:
+                    stdscr.addstr(y + 1 + r, x + len(cell.value) + 1, note, self._dim_attr)
 
     def handle_input(self, key: int) -> ZViewState | None:
         match key:
