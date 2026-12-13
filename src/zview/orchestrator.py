@@ -7,7 +7,7 @@
 import contextlib
 from typing import Literal
 
-from zview.backend.base import AbstractScraper, CoreState
+from zview.backend.base import AbstractScraper, CoreState, ProbeUnsupported
 from zview.backend.elf_inspector import ElfInspector
 from zview.backend.image import verify_target_image
 from zview.kernel import compat, fault
@@ -24,6 +24,7 @@ from zview.kernel.layout import KernelLayout
 from zview.kernel.object_names import label_instances
 from zview.kernel.session import Session
 from zview.kernel.symbols import SymbolError, decode, type_name
+from zview.kernel.unwind import LR, PC, SP, Backtrace, Call, unwind
 from zview.selection import Selection
 
 
@@ -83,6 +84,9 @@ class ZScraper:
         # queue layout.
         self.zephyr_version: str | None = compat.detect_zephyr_version(elf_path)
         self.waitq_flavor: compat.WaitQFlavor = compat.waitq_flavor(self._elf_inspector)
+        # Zephyr's fault entry pushes this many bytes of extra info below its EXC_RETURN pair.
+        extra_info = compat.resolve_offset(self._elf_inspector, (fault.EXTRA_INFO_PATH,))
+        self._extra_info_bytes = 0 if extra_info is None else 4 * fault.EXTRA_INFO_WORDS
 
         self._layout = self._resolve_layout()
         # Each group's live parts start on. A replay keeps only those its recording names.
@@ -307,6 +311,76 @@ class ZScraper:
             return None
         return self._frame_at(registers.psp)
 
+    def backtrace(self, registers: CoreRegisters) -> Backtrace:
+        """Unwind the halted core from ``registers`` with the CFI in the ELF."""
+        elf = self._elf_inspector
+        direct = self._m_scraper.direct
+        callee = direct.read_core_registers(fault.CALLEE_SAVED)
+        regs = {0: registers.r0, 1: registers.r1, SP: registers.sp}
+        regs |= dict(zip(range(4, 12), callee, strict=True))
+        regs |= {LR: registers.lr.address, PC: registers.pc.address}
+        exc_returns: list[int] = []
+
+        def cross(regs: dict[int, int]) -> dict[int, int] | None:
+            pair = self._entry_pair(regs[SP])
+            if pair is None:
+                return None
+            exc_returns.append(pair[0])
+            return self._cross_exception(regs, pair, registers.psp)
+
+        calls = unwind(
+            regs,
+            elf.unwind_rule,
+            lambda at: direct.read32(at, 1)[0],
+            self._is_code,
+            cross,
+        )
+        return Backtrace(
+            tuple(
+                Call(elf.locate_return(pc) if is_return else elf.locate(pc), is_entry)
+                for pc, is_return, is_entry in calls
+            ),
+            exc_returns[0] if exc_returns else None,
+        )
+
+    def _cross_exception(
+        self, regs: dict[int, int], pair: tuple[int, int], psp: int
+    ) -> dict[int, int] | None:
+        """
+        Read the registers of the code that an exception interrupted, from the
+        frame the core stacked. ``pair`` is Zephyr's pushed EXC_RETURN and
+        entry MSP. Return ``None`` when the stack holds no valid frame.
+        """
+        exc_return, msp = pair
+        frame = self._frame_at(psp if exc_return & fault.EXC_RETURN_PSP else msp)
+        if frame is None:
+            return None
+        is_thread = bool(exc_return & fault.EXC_RETURN_THREAD)
+        if is_thread != (frame.xpsr & fault.IPSR == 0):
+            return None
+
+        words = (
+            fault.EXCEPTION_FRAME_WORDS
+            if exc_return & fault.EXC_RETURN_NO_FPU
+            else fault.EXTENDED_FRAME_WORDS
+        )
+        sp = frame.address + 4 * words + (4 if frame.xpsr & fault.XPSR_ALIGNED else 0)
+        stacked = {0: frame.r0, 1: frame.r1, 2: frame.r2, 3: frame.r3, 12: frame.r12}
+        return regs | stacked | {SP: sp, LR: frame.lr.address, PC: frame.pc.address}
+
+    def _entry_pair(self, sp: int) -> tuple[int, int] | None:
+        """
+        Read the entry MSP and EXC_RETURN that Zephyr's fault entry pushed
+        above ``sp``. Return ``(exc_return, msp)``, or ``None`` when the two
+        words there are not that pair.
+        """
+        at = sp + self._extra_info_bytes
+        msp, exc_return = self._m_scraper.direct.read32(at, 2)
+        # The entry read the MSP before it pushed the pair, so the MSP sits just above it.
+        is_pushed_msp = msp == at + 8
+        is_exc_return = exc_return & fault.EXC_RETURN_PREFIX == fault.EXC_RETURN_PREFIX
+        return (exc_return, msp) if is_pushed_msp and is_exc_return else None
+
     def _frame_at(self, address: int) -> ExceptionFrame | None:
         """Read an exception frame at ``address``. ``None`` if the words there are not one."""
         elf = self._elf_inspector
@@ -335,8 +409,9 @@ class ZScraper:
     def caught_fatal(self) -> CoreStop | None:
         """
         Check whether the core stopped at the ``catch_fatal`` breakpoint. If
-        it did, mark it held, clear the breakpoint and return the fatal error.
-        If it stopped anywhere else, return ``None`` and leave it alone.
+        it did, mark it held, clear the breakpoint and return the stop with
+        Zephyr's reason. If it stopped anywhere else, return ``None`` and leave
+        it alone.
         """
         registers = self.read_registers()
         if self._catch_at is None or registers.pc.address != self._catch_at:
@@ -344,9 +419,53 @@ class ZScraper:
 
         self.is_held = True
         self._clear_catch()
-        names = self._elf_inspector.enumerators(*fault.REASON_ENUMS)
-        reason = registers.r0
-        return CoreStop(registers, self._frame_at(registers.r1), reason, names.get(reason))
+        return self.read_stop(registers, self._frame_at(registers.r1), registers.r0)
+
+    def read_stop(
+        self, registers: CoreRegisters, frame: ExceptionFrame | None, reason: int | None = None
+    ) -> CoreStop:
+        """
+        Read what the halted core holds beyond ``registers``: its backtrace,
+        and the thread that ran the stopped code when that thread is known.
+        """
+        backtrace = None
+        with contextlib.suppress(ProbeUnsupported):
+            backtrace = self.backtrace(registers)
+        is_known = self._is_thread_known(registers, frame, backtrace)
+        thread = self._current_thread() if is_known else None
+        reason_name = None
+        if reason is not None:
+            reason_name = self._elf_inspector.enumerators(*fault.REASON_ENUMS).get(reason)
+        return CoreStop(registers, frame, backtrace, thread, reason, reason_name)
+
+    @staticmethod
+    def _is_thread_known(
+        registers: CoreRegisters, frame: ExceptionFrame | None, backtrace: Backtrace | None
+    ) -> bool:
+        """
+        Tell whether the kernel's current thread is the one that ran the
+        stopped code. A core halted in thread mode ran its current thread. A
+        core halted in an exception names it only when the exception frame
+        passed its check and the EXC_RETURN says the exception came from
+        thread mode.
+        """
+        if registers.xpsr & fault.IPSR == 0:
+            return True
+        if frame is None or backtrace is None or backtrace.exc_return is None:
+            return False
+        return bool(backtrace.exc_return & fault.EXC_RETURN_THREAD)
+
+    def _current_thread(self) -> int | None:
+        """Read the address of the kernel's current thread. ``None`` when the ELF lacks it."""
+        elf = self._elf_inspector
+        offset = compat.resolve_offset(elf, (fault.CURRENT_THREAD_PATH,))
+        if offset is None:
+            return None
+        try:
+            kernel = elf.get_symbol_info("_kernel", "address")[0]
+        except LookupError:
+            return None
+        return self._m_scraper.direct.read32(kernel + offset, 1)[0] or None
 
     def _clear_catch(self) -> None:
         """Remove the ``catch_fatal`` breakpoint, if one is set."""

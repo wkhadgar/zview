@@ -31,6 +31,7 @@ from zview.kernel.fault import (
     FaultStatus,
 )
 from zview.kernel.symbols import SymbolError
+from zview.kernel.unwind import Backtrace, Call
 from zview.kinds import BY_KEY, KINDS
 from zview.selection import Selection
 from zview.target import Target
@@ -38,6 +39,8 @@ from zview.target import Target
 __all__ = [
     "BY_KEY",
     "KINDS",
+    "Backtrace",
+    "Call",
     "Core",
     "CoreRegisters",
     "CoreStop",

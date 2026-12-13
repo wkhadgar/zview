@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 from typing import Literal
 
+from elftools.dwarf.callframe import FDE, RegisterRule
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
 
@@ -32,7 +33,15 @@ from zview.backend.base import Location
 _CACHE_HMAC_KEY = hashlib.sha256(str(Path.home()).encode()).digest()
 _HMAC_SIZE = 32  # SHA-256 digest length in bytes
 
-_CACHE_SCHEMA_VERSION = 11
+_CACHE_SCHEMA_VERSION = 13
+
+# A CFI rule: (CFA register, CFA offset, ((register, offset from the CFA), ...)).
+Rule = tuple[int, int, tuple[tuple[int, int], ...]]
+
+# The CFI register rules that zview follows: saved at an offset from the CFA, unchanged, or unknown.
+_FOLLOWABLE_RULES = frozenset(
+    {RegisterRule.OFFSET, RegisterRule.SAME_VALUE, RegisterRule.UNDEFINED}
+)
 
 # DWARF location opcodes: an object's own address, and the frame and register
 # forms a function local takes.
@@ -116,6 +125,18 @@ class _TypeGraph:
                 yield from self.placements(target, struct_name)
 
 
+def _containing(
+    spans: tuple[list[int], list[tuple[int, int, str]]], address: int
+) -> tuple[str, int] | None:
+    """The span that holds ``address``: its name and its start, else ``None``."""
+    starts, sized = spans
+    index = bisect.bisect_right(starts, address) - 1
+    if index < 0:
+        return None
+    start, size, name = sized[index]
+    return (name, start) if address < start + size else None
+
+
 class ElfInspector:
     """
     Parses an ELF+DWARF file and exposes symbol and struct metadata.
@@ -142,6 +163,7 @@ class ElfInspector:
         self._symbols_address: dict[str, list[int]] = {}
         self._symbols_size: dict[str, list[int]] = {}
         self._symbols_is_object: dict[str, list[bool]] = {}
+        self._symbols_is_code: dict[str, list[bool]] = {}
         self._struct_sizes: dict[str, int] = {}
         self._struct_members: dict[str, dict[str, int]] = {}
         self._struct_member_sizes: dict[str, dict[str, int]] = {}
@@ -155,6 +177,10 @@ class ElfInspector:
         # next row's address, and a None site ends a run of code.
         self._line_addresses: list[int] = []
         self._line_sites: list[tuple[int, int, int] | None] = []
+        # The CFI rules, sorted by address and stored like the line table.
+        # A None rule marks code that zview cannot unwind.
+        self._unwind_addresses: list[int] = []
+        self._unwind_rules: list[Rule | None] = []
         self._resolved_files: dict[tuple[int, int], str] = {}
         # The type graph by DIE offset, and each global's (address, type, site).
         self._types: dict[int, tuple] = {}
@@ -242,6 +268,7 @@ class ElfInspector:
             self._symbols_address = data["sym_addr"]
             self._symbols_size = data["sym_size"]
             self._symbols_is_object = data["sym_is_obj"]
+            self._symbols_is_code = data["sym_is_code"]
             self._struct_sizes = data["struct_sizes"]
             self._struct_members = data["struct_members"]
             self._struct_member_sizes = data["struct_member_sizes"]
@@ -253,6 +280,8 @@ class ElfInspector:
             self._function_sites = data["function_sites"]
             self._line_addresses = data["line_addresses"]
             self._line_sites = data["line_sites"]
+            self._unwind_addresses = data["unwind_addresses"]
+            self._unwind_rules = data["unwind_rules"]
             self._types = data["types"]
             self._globals = data["globals"]
             self._cpu_arch = data["cpu_arch"]
@@ -277,6 +306,7 @@ class ElfInspector:
             "sym_addr": self._symbols_address,
             "sym_size": self._symbols_size,
             "sym_is_obj": self._symbols_is_object,
+            "sym_is_code": self._symbols_is_code,
             "struct_sizes": self._struct_sizes,
             "struct_members": self._struct_members,
             "struct_member_sizes": self._struct_member_sizes,
@@ -288,6 +318,8 @@ class ElfInspector:
             "function_sites": self._function_sites,
             "line_addresses": self._line_addresses,
             "line_sites": self._line_sites,
+            "unwind_addresses": self._unwind_addresses,
+            "unwind_rules": self._unwind_rules,
             "types": self._types,
             "globals": self._globals,
             "cpu_arch": self._cpu_arch,
@@ -517,6 +549,10 @@ class ElfInspector:
                         sym.entry["st_info"]["type"] == "STT_OBJECT"
                         and sym.entry["st_shndx"] not in ("SHN_UNDEF", "SHN_ABS")
                     )
+                    self._symbols_is_code.setdefault(name, []).append(
+                        sym.entry["st_info"]["type"] == "STT_FUNC"
+                        and sym.entry["st_shndx"] not in ("SHN_UNDEF", "SHN_ABS")
+                    )
 
             if not elf.has_dwarf_info():
                 raise ValueError("ELF file lacks DWARF debug information.")
@@ -609,6 +645,12 @@ class ElfInspector:
             by_address = dict(line_rows)
             self._line_addresses = list(by_address)
             self._line_sites = list(by_address.values())
+
+            unwind_rows = self._unwind_rows(dwarf)
+            # When one function ends where the next starts, the next one's rule wins.
+            unwind_rows.sort(key=lambda row: (row[0], row[1] is not None))
+            self._unwind_addresses = [address for address, _ in unwind_rows]
+            self._unwind_rules = [rule for _, rule in unwind_rows]
 
             self._types = graph.types
             for (struct_name, member), type_offset in member_types.items():
@@ -797,6 +839,13 @@ class ElfInspector:
             return None
         return self._resolve_site(self._line_sites[index])
 
+    def unwind_rule(self, address: int) -> Rule | None:
+        """Return the CFI rule for the code at ``address``, or ``None`` if zview can't follow it."""
+        index = bisect.bisect_right(self._unwind_addresses, address & ~1) - 1
+        if index < 0:
+            return None
+        return self._unwind_rules[index]
+
     def enumerators(self, *enum_names: str) -> dict[int, str]:
         """Map each value of the named enums to its name. A later enum wins on a shared value."""
         names: dict[int, str] = {}
@@ -808,24 +857,38 @@ class ElfInspector:
 
     def containing_function(self, address: int) -> tuple[str, int] | None:
         """The function whose code holds ``address``: its name and its start, else ``None``."""
-        starts, spans = self._function_spans
-        index = bisect.bisect_right(starts, address & ~1) - 1
-        if index < 0:
+        return _containing(self._function_spans, address & ~1)
+
+    def holder(self, address: int) -> Location | None:
+        """The sized function or object that holds ``address``, else ``None``."""
+        held = self.containing_function(address) or _containing(self._object_spans, address)
+        if held is None:
             return None
-        start, size, name = spans[index]
-        return (name, start) if address & ~1 < start + size else None
+        name, start = held
+        return Location(address, name, None, address - start)
 
     @functools.cached_property
     def _function_spans(self) -> tuple[list[int], list[tuple[int, int, str]]]:
         """Each sized function as (start, size, name), sorted, with the starts alone for bisect."""
+        return self._spans(self._symbols_is_code, ~1)
+
+    @functools.cached_property
+    def _object_spans(self) -> tuple[list[int], list[tuple[int, int, str]]]:
+        """Each sized object as (start, size, name), sorted, with the starts alone for bisect."""
+        return self._spans(self._symbols_is_object, ~0)
+
+    def _spans(
+        self, kinds: dict[str, list[bool]], mask: int
+    ) -> tuple[list[int], list[tuple[int, int, str]]]:
+        """The sized symbols ``kinds`` marks, their starts masked with ``mask``."""
         spans = sorted(
-            (start & ~1, size, name)
+            (start & mask, size, name)
             for name, starts in self._symbols_address.items()
             if not name.startswith("$")
-            for start, size, is_object in zip(
-                starts, self._symbols_size[name], self._symbols_is_object[name], strict=True
+            for start, size, is_kind in zip(
+                starts, self._symbols_size[name], kinds.get(name, ()), strict=False
             )
-            if size and not is_object
+            if size and is_kind
         )
         return [span[0] for span in spans], spans
 
@@ -869,6 +932,38 @@ class ElfInspector:
             for entry in program.get_entries()
             if entry.state is not None
         ]
+
+    @staticmethod
+    def _unwind_rows(dwarf) -> list[tuple[int, tuple | None]]:
+        """
+        Read the ``.debug_frame`` rows as ``(address, rule)``. Each function's
+        code ends with a ``None`` rule. A row also gets ``None`` when it uses a
+        rule that zview cannot follow.
+        """
+        if not dwarf.has_CFI():
+            return []
+        rows = []
+        for entry in dwarf.CFI_entries():
+            if not isinstance(entry, FDE):
+                continue
+            start = entry.header["initial_location"] & ~1
+            for row in entry.get_decoded().table:
+                cfa = row["cfa"]
+                saved = tuple(
+                    (register, rule.arg)
+                    for register, rule in row.items()
+                    if isinstance(rule, RegisterRule) and rule.type == RegisterRule.OFFSET
+                )
+                is_followable = cfa.expr is None and all(
+                    rule.type in _FOLLOWABLE_RULES
+                    for rule in row.values()
+                    if isinstance(rule, RegisterRule)
+                )
+                rows.append(
+                    (row["pc"] & ~1, (cfa.reg, cfa.offset, saved) if is_followable else None)
+                )
+            rows.append((start + entry.header["address_range"], None))
+        return rows
 
     def _resolve_site(self, site: tuple[int, int, int] | None) -> tuple[str, int] | None:
         """Turn a stored ``(file index, line, CU offset)`` into a path and a line."""

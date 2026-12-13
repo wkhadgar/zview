@@ -21,6 +21,7 @@ from zview.kernel.fault import (
     stuck_exception,
     summary,
 )
+from zview.kernel.unwind import Backtrace
 from zview.orchestrator import ZScraper
 
 CODE = range(0x1000, 0x2000)
@@ -208,9 +209,10 @@ def _caught(pc: int) -> ZScraper:
     scraper._catch_at = 0x1800
     scraper._elf_inspector.enumerators.return_value = {0x22: "K_ERR_ARM_USAGE_ILLEGAL_EXC_RETURN"}
     registers = CoreRegisters(
-        0x22, 0x2000_3000, 0, Location(0), Location(pc), XPSR_THUMB, 0, 0x2000_2000
+        0x22, 0x2000_3000, 0, Location(0), Location(pc), XPSR_THUMB | 3, 0, 0x2000_2000
     )
     scraper.read_registers = lambda: registers
+    scraper.backtrace = lambda registers: Backtrace(())
     scraper.is_held = False
     return scraper
 
@@ -271,6 +273,28 @@ def test_a_fatal_error_reads_as_its_reason_and_where_it_faulted(name, pc, has_fr
     )
     registers = CoreRegisters(0x22, 0, 0, Location(0), Location(0), XPSR_THUMB, 0, 0)
 
-    notice = fatal_notice(CoreStop(registers, frame, 0x22, name))
+    notice = fatal_notice(CoreStop(registers, frame, None, None, 0x22, name))
 
     assert notice == f"the core stopped on a fatal error: {line}"
+
+
+@pytest.mark.parametrize(
+    ("exc_return", "ipsr", "has_frame", "is_known"),
+    [
+        (0xFFFF_FFFD, 3, True, True),
+        (0xFFFF_FFFD, 3, False, False),
+        (0xFFFF_FFF1, 3, True, False),
+        (None, 0, False, True),
+        (None, 0x25, False, False),
+    ],
+    ids=["from a thread", "damaged frame", "from an isr", "halt in a thread", "halt in an isr"],
+)
+def test_the_stop_names_a_thread_only_when_it_ran_the_code(exc_return, ipsr, has_frame, is_known):
+    registers = CoreRegisters(0, 0, 0, Location(0), Location(0), XPSR_THUMB | ipsr, 0, 0)
+    frame = (
+        ExceptionFrame(0x2000_3000, 0, 0, 0, 0, 0, Location(0), Location(0x1100), XPSR_THUMB)
+        if has_frame
+        else None
+    )
+
+    assert ZScraper._is_thread_known(registers, frame, Backtrace((), exc_return)) is is_known

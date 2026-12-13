@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from zview.backend.base import CoreState, Location
+from zview.kernel.unwind import Backtrace
 
 # CFSR, HFSR, DFSR, MMFAR, BFAR and AFSR, one word each.
 FAULT_STATUS = 0xE000ED28
@@ -71,6 +72,37 @@ HFSR_CAUSES = (
 
 # The core registers read on a halt, as CoreRegisters holds them.
 REGISTER_NAMES = ("r0", "r1", "sp", "lr", "pc", "xpsr", "msp", "psp")
+
+# A function saves these registers for its caller, and the unwind restores them.
+CALLEE_SAVED = tuple(f"r{n}" for n in range(4, 12))
+
+# Zephyr's fault entry pushes its entry MSP and EXC_RETURN. With
+# CONFIG_EXTRA_EXCEPTION_INFO it then pushes ten more words. Then it calls z_arm_fault.
+EXTRA_INFO_WORDS = 10
+
+# struct arch_esf has this member only in builds with CONFIG_EXTRA_EXCEPTION_INFO.
+EXTRA_INFO_PATH = (("arch_esf", "extra_info"),)
+
+# The path from _kernel to the thread that runs on CPU 0.
+CURRENT_THREAD_PATH = (("z_kernel", "cpus"), ("_cpu", "current"))
+
+# Every EXC_RETURN value has these bits set, on ARMv7-M and ARMv8-M alike.
+EXC_RETURN_PREFIX = 0xFFFFFF80
+
+# Bits of EXC_RETURN. When set, they say that the frame is on the PSP, that the
+# exception came from thread mode, and that the frame holds no FPU state.
+EXC_RETURN_PSP = 1 << 2
+EXC_RETURN_THREAD = 1 << 3
+EXC_RETURN_NO_FPU = 1 << 4
+
+# A frame with FPU state holds 26 words: the basic eight, s0 to s15, FPSCR and a reserved word.
+EXTENDED_FRAME_WORDS = 26
+
+# The core sets xPSR bit 9 when it adds a word above the frame to align the stack.
+XPSR_ALIGNED = 1 << 9
+
+# This xPSR field holds the number of the active exception. It reads 0 in thread mode.
+IPSR = 0x1FF
 
 # The words an exception stacks on entry, from the stack pointer up: r0 to r3, r12, lr, pc, xPSR.
 EXCEPTION_FRAME_WORDS = 8
@@ -133,13 +165,18 @@ class ExceptionFrame:
 @dataclass(frozen=True)
 class CoreStop:
     """
-    What zview read from a core halted at the ``z_fatal_error`` catch. ``frame``
-    is ``None`` when the words Zephyr passed in r1 are not an exception frame,
-    and ``reason_name`` is ``None`` when the ELF lacks the reason enums.
+    What zview read from a halted core, at the ``z_fatal_error`` catch or on a
+    halt it asked for. ``frame`` is ``None`` when no exception frame was found,
+    and ``backtrace`` is ``None`` when the probe cannot read the registers an
+    unwind needs. ``thread`` is the address of the k_thread that ran the code,
+    or ``None`` when that thread is not known. Only a catch has a
+    ``reason``, and ``reason_name`` is ``None`` when the ELF lacks the enums.
     """
 
     registers: CoreRegisters
     frame: ExceptionFrame | None
+    backtrace: Backtrace | None
+    thread: int | None
     reason: int | None = None
     reason_name: str | None = None
 

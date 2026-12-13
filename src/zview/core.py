@@ -17,9 +17,7 @@ from zview.backend.replay import ReplayComplete
 from zview.frames import Fatal, Frame, FrameHistory, Notice, ReplayEnd
 from zview.kernel.fault import (
     FATAL_EXCEPTIONS,
-    CoreRegisters,
     CoreStop,
-    ExceptionFrame,
     FaultError,
     FaultStatus,
     fatal_notice,
@@ -99,7 +97,7 @@ class Core:
         self._stuck_exception: int | None = None
         # True once catch_fatal is called. A reattach sets the breakpoint again.
         self.is_catching_fatal = False
-        # The fatal error the breakpoint caught. A reattach clears it.
+        # What the latest halt or the fatal error catch read. A reattach clears it.
         self.last_stop: CoreStop | None = None
 
     def select(self, selection: Selection) -> None:
@@ -261,13 +259,20 @@ class Core:
         """The core is held halted by ``halt``; the poll reads no frame until ``resume``."""
         return self.scraper.is_held
 
-    def halt(self) -> None:
+    def halt(self) -> CoreStop:
         """
-        Stop the core until ``resume``, between the poll's frames. Raises
-        ``ProbeUnsupported`` on a recording or a backend that cannot halt.
+        Stop the core until ``resume``, between the poll's frames, and read
+        what it holds into ``stop``. A core already held keeps its stop.
+        Raises ``ProbeUnsupported`` on a recording or a backend that cannot halt.
         """
+        if self.is_halted and self.last_stop is not None:
+            return self.last_stop
         with self._reading:
             self.scraper.halt()
+            registers = self.scraper.read_registers()
+            frame = self.scraper.read_exception_frame(registers)
+            self.last_stop = self.scraper.read_stop(registers, frame)
+        return self.last_stop
 
     def resume(self) -> None:
         """Let the core run again after a ``halt``, and the poll read frames."""
@@ -277,29 +282,12 @@ class Core:
     def catch_fatal(self) -> None:
         """
         Stop the core when it enters Zephyr's fatal error path. When that
-        happens, ``last_stop`` is set and the poll pauses until ``resume``. Raises
+        happens, ``stop`` is set and the poll pauses until ``resume``. Raises
         ``FaultError`` or ``ProbeUnsupported`` if the breakpoint cannot be set.
         """
         with self._reading:
             self.scraper.catch_fatal()
         self.is_catching_fatal = True
-
-    def read_registers(self) -> CoreRegisters:
-        """The core registers of the core ``halt`` holds. Raises ``FaultError`` when not halted."""
-        if not self.is_halted:
-            raise FaultError("The core runs: halt it to read its registers.")
-        with self._reading:
-            return self.scraper.read_registers()
-
-    def read_exception_frame(self, registers: CoreRegisters) -> ExceptionFrame | None:
-        """
-        The faulting thread's exception frame, when ``registers`` show the core
-        halted in Zephyr's fatal error path. Raises ``FaultError`` when not halted.
-        """
-        if not self.is_halted:
-            raise FaultError("The core runs: halt it to read its exception frame.")
-        with self._reading:
-            return self.scraper.read_exception_frame(registers)
 
     def refresh(self) -> None:
         """Find the target's rows again, and clear the baselines the next frame seeds."""

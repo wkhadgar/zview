@@ -99,6 +99,7 @@ def _inspector(
     inspector._symbols_address = {n: [a for a, _, _ in rows] for n, rows in symbols.items()}
     inspector._symbols_size = {n: [s for _, s, _ in rows] for n, rows in symbols.items()}
     inspector._symbols_is_object = {n: [o for _, _, o in rows] for n, rows in symbols.items()}
+    inspector._symbols_is_code = {n: [not o for _, _, o in rows] for n, rows in symbols.items()}
     return inspector
 
 
