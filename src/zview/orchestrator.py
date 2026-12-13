@@ -24,7 +24,7 @@ from zview.kernel.layout import KernelLayout
 from zview.kernel.object_names import label_instances
 from zview.kernel.session import Session
 from zview.kernel.symbols import SymbolError, decode, type_name
-from zview.kernel.unwind import LR, PC, SP, Backtrace, Call, unwind
+from zview.kernel.unwind import LR, PC, SP, XPSR, Backtrace, Call, register_name, unwind
 from zview.selection import Selection
 
 
@@ -318,7 +318,7 @@ class ZScraper:
         callee = direct.read_core_registers(fault.CALLEE_SAVED)
         regs = {0: registers.r0, 1: registers.r1, SP: registers.sp}
         regs |= dict(zip(range(4, 12), callee, strict=True))
-        regs |= {LR: registers.lr.address, PC: registers.pc.address}
+        regs |= {LR: registers.lr.address, PC: registers.pc.address, XPSR: registers.xpsr}
         exc_returns: list[int] = []
 
         def cross(regs: dict[int, int]) -> dict[int, int] | None:
@@ -337,8 +337,18 @@ class ZScraper:
         )
         return Backtrace(
             tuple(
-                Call(elf.locate_return(pc) if is_return else elf.locate(pc), is_entry)
-                for pc, is_return, is_entry in calls
+                Call(
+                    elf.locate_return(pc) if is_return else elf.locate(pc),
+                    is_entry,
+                    {register_name(n): value for n, value in sorted(known.items())},
+                    frozenset(map(register_name, read)),
+                    {
+                        register_name(n): held
+                        for n, value in known.items()
+                        if n not in (PC, XPSR) and (held := elf.holder(value)) is not None
+                    },
+                )
+                for pc, is_return, is_entry, known, read in calls
             ),
             exc_returns[0] if exc_returns else None,
         )
@@ -366,7 +376,9 @@ class ZScraper:
         )
         sp = frame.address + 4 * words + (4 if frame.xpsr & fault.XPSR_ALIGNED else 0)
         stacked = {0: frame.r0, 1: frame.r1, 2: frame.r2, 3: frame.r3, 12: frame.r12}
-        return regs | stacked | {SP: sp, LR: frame.lr.address, PC: frame.pc.address}
+        return (
+            regs | stacked | {SP: sp, LR: frame.lr.address, PC: frame.pc.address, XPSR: frame.xpsr}
+        )
 
     def _entry_pair(self, sp: int) -> tuple[int, int] | None:
         """

@@ -861,7 +861,11 @@ class ElfInspector:
 
     def holder(self, address: int) -> Location | None:
         """The sized function or object that holds ``address``, else ``None``."""
-        held = self.containing_function(address) or _containing(self._object_spans, address)
+        function = self.containing_function(address)
+        if function is not None:
+            name, start = function
+            return Location(address, name, None, (address & ~1) - start)
+        held = _containing(self._object_spans, address)
         if held is None:
             return None
         name, start = held

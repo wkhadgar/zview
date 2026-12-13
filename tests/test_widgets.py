@@ -16,7 +16,30 @@ from zview.frontend.tui.widgets import (
     TUILineEdit,
     TUIProgressBar,
     _addstr_clipped,
+    _scroll_thumb,
 )
+
+
+@pytest.mark.parametrize(
+    ("scroll", "rows"),
+    [
+        (None, []),
+        ((0, 10, 10), []),
+        ((0, 5, 10), [0, 1, 2, 3, 4]),
+        ((5, 5, 10), [5, 6, 7, 8, 9]),
+        ((0, 1, 100), [0]),
+        ((99, 1, 100), [9]),
+    ],
+)
+def test_the_scroll_thumb_marks_the_shown_part(scroll, rows):
+    assert list(_scroll_thumb(scroll, 10)) == rows
+
+
+def test_the_scroll_thumb_moves_without_resizing():
+    thumbs = [_scroll_thumb((first, 6, 10), 6) for first in range(5)]
+
+    assert {len(thumb) for thumb in thumbs} == {4}
+    assert [thumb.start for thumb in thumbs] == [0, 1, 1, 2, 2]
 
 
 def test_a_pattern_in_the_middle_of_a_line_is_dropped_alone():

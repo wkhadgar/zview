@@ -81,6 +81,7 @@ class SpecialCode:
     DELETE = 127
     CORE = ord("c")
     HALT = ord("h")
+    TAB = ord("\t")
 
 
 # The bindings several views share.

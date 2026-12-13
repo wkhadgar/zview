@@ -482,16 +482,3 @@ def test_the_core_tip_shows_only_after_a_crash_on_another_view(app, stuck, reaso
     app.state = state
 
     assert app.pinned_keys() == ([CORE_KEYS] if is_shown else [])
-
-
-@pytest.mark.parametrize(
-    ("thread", "state"),
-    [(0x1000, ZViewState.THREAD_DETAIL_VIEW), (0x2000, None), (None, None)],
-    ids=["listed", "not listed, like idle", "no thread"],
-)
-def test_the_core_view_opens_only_a_listed_thread(app, thread, state):
-    _feed(app, Frame({"threads": [_main_thread()]}))
-    registers = CoreRegisters(0, 0, 0, Location(0), Location(0), 0, 0, 0)
-    app.core.last_stop = CoreStop(registers, None, None, thread)
-
-    assert app.views[ZViewState.CORE_VIEW].handle_input(SpecialCode.NEWLINE) is state

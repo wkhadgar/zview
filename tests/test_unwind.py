@@ -15,14 +15,18 @@ from zview.orchestrator import ZScraper
 RULES = {1: (SP, 8, ((LR, -4),)), 2: (SP, 8, ((LR, -4),))}
 
 
-def _walk(memory, cross=lambda regs: None, rules=RULES):
+def _unwind(memory, cross=lambda regs: None, rules=RULES, registers=None):
     return unwind(
-        {SP: 0x1000, LR: 0, PC: 0x110},
+        registers or {SP: 0x1000, LR: 0, PC: 0x110},
         lambda at: rules.get(at // 0x100),
         memory.__getitem__,
         lambda at: 0x100 <= at < 0x400,
         cross,
     )
+
+
+def _walk(memory, cross=lambda regs: None, rules=RULES):
+    return [call[:3] for call in _unwind(memory, cross, rules)]
 
 
 def test_the_walk_follows_each_saved_return_to_a_function_without_a_rule():
@@ -100,3 +104,14 @@ def test_the_walk_crosses_where_a_return_lands_outside_known_code():
     calls = _walk({0x1004: 0x9001, 0x2004: 0x9001}, cross)
 
     assert calls == [(0x110, False, False), (0x150, False, True)]
+
+
+def test_a_caller_reads_the_registers_its_callee_saved_and_carries_the_rest():
+    rules = {1: (SP, 8, ((LR, -4), (4, -8)))}
+    registers = {0: 7, 4: 0x44, 5: 0x55, SP: 0x1000, LR: 0, PC: 0x110}
+
+    caller = _unwind({0x1004: 0x221, 0x1000: 0x99}, rules=rules, registers=registers)[1]
+
+    _, _, _, known, read = caller
+    assert known == {4: 0x99, 5: 0x55, SP: 0x1008, PC: 0x221}
+    assert read == {4, SP, PC}

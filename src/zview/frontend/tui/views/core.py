@@ -2,12 +2,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import bisect
 import curses
+import itertools
 import os
 import textwrap
+from collections.abc import Sequence
 from typing import NamedTuple
 
-from zview.backend.base import ProbeUnsupported
+from zview.backend.base import Location, ProbeUnsupported
 from zview.frontend.tui.views.base import (
     BACK_KEYS,
     Any,
@@ -20,6 +23,7 @@ from zview.frontend.tui.views.base import (
 from zview.frontend.tui.widgets import TUIBox, _fit_str
 from zview.kernel.fault import (
     CoreStop,
+    ExceptionFrame,
     FaultError,
     file_line,
     place,
@@ -34,7 +38,10 @@ from zview.kernel.unwind import Call
 
 HALT_KEYS = Keybind("h", "Halt", "Halt the core and read its registers and backtrace")
 RESUME_KEYS = Keybind("h", "Resume", "Let the core run again")
-THREAD_KEYS = Keybind("<Enter>", "Thread", "Open the thread that ran the stopped code")
+SHOW_KEYS = Keybind("<Enter>", "Registers", "Show the selected call's registers")
+FOCUS_KEYS = Keybind("<Tab>", "Focus", "Switch the arrow keys between the backtrace and registers")
+
+SOURCE_LABELS = ("Function", "Offset", "Address", "Line")
 
 
 class CallRow(NamedTuple):
@@ -69,11 +76,15 @@ def _path_tree(path: str, base: str, rows: int) -> list[tuple[int, str, bool]]:
 
 
 class RegisterCell(NamedTuple):
-    """A stacked register: its name, its value, and a dim note on it, empty for none."""
+    """
+    A register: its name, its value, and a dim note on it, empty for none.
+    ``is_read`` is false for a value carried from the call below.
+    """
 
     name: str
     value: str
     note: str = ""
+    is_read: bool = True
 
     @property
     def width(self) -> int:
@@ -91,19 +102,88 @@ class RegisterCell(NamedTuple):
         return next(text for is_case, text in cuts if is_case)
 
 
+def _register_note(name: str, value: int, holder: Location | None, threads: Sequence) -> str:
+    """Return the note on a register: the xPSR's words, or where the value falls."""
+    if name == "pc":
+        return ""
+    if name == "xpsr":
+        return xpsr_text(value)
+    return register_place(value, holder, threads) or ""
+
+
+def _register_mark(call: Call, name: str) -> str:
+    """Return ``~`` for a carried register, and a space beside one in a call that has any."""
+    marks = (
+        (name not in call.read, "~"),
+        (call.read >= call.registers.keys(), ""),
+        (True, " "),
+    )
+    return next(mark for is_case, mark in marks if is_case)
+
+
+def _frame_call(frame: ExceptionFrame) -> Call:
+    """The code an exception frame interrupted, as a call that holds the stacked registers."""
+    registers = {
+        "r0": frame.r0,
+        "r1": frame.r1,
+        "r2": frame.r2,
+        "r3": frame.r3,
+        "r12": frame.r12,
+        "lr": frame.lr.address,
+        "pc": frame.pc.address,
+        "xpsr": frame.xpsr,
+    }
+    return Call(frame.pc, True, registers, frozenset(registers), frame.holders)
+
+
+def _scroll_starts(registers: list[list[RegisterCell]], visible: int) -> list[int]:
+    """Return the index of the first register on each row that can top the box."""
+    starts = list(itertools.accumulate(map(len, registers), initial=0))
+    return starts[: max(1, len(registers) - visible + 1)]
+
+
+def _registers_footer(first: int, last: int, total: int, is_carried_shown: bool) -> str:
+    """
+    Return the registers box's footer. ``first`` and ``last`` count the shown
+    registers from 1, and ``is_carried_shown`` says if a carried one shows.
+    """
+    parts = (
+        ((first, last) != (1, total), f"Registers: {first}-{last} of {total}"),
+        (is_carried_shown, "'~' carried, may be stale"),
+    )
+    return " | ".join(text for applies, text in parts if applies)
+
+
+def _source_hint(calls: Sequence[Call], index: int) -> str:
+    """Return the Source box's first line for the call at ``index``."""
+    hints = (
+        (index == 0, "The core halted here."),
+        (calls[index].is_exception_entry, "The core stacked this pc when the exception began."),
+        (True, "This is a return address, so its line is the call to the function above."),
+    )
+    return next(text for applies, text in hints if applies)
+
+
+def _entry_index(stop: CoreStop | None) -> int:
+    """The index of the call an exception interrupted, else 0 for the innermost call."""
+    calls = stop.backtrace.calls if stop is not None and stop.backtrace is not None else ()
+    return next((i for i, call in enumerate(calls) if call.is_exception_entry), 0)
+
+
 def _column_widths(grid: list[list[RegisterCell]]) -> tuple[list[int], list[int]]:
     """Return each grid column's widest name, and its widest whole cell."""
-    columns = range(len(grid[0]))
-    name_ws = [max(len(row[col].name) for row in grid) for col in columns]
-    cell_ws = [name_ws[col] + 1 + max(row[col].width for row in grid) for col in columns]
+    columns = range(max(map(len, grid)))
+    name_ws = [max(len(row[col].name) for row in grid if col < len(row)) for col in columns]
+    cell_ws = [
+        name_ws[col] + 1 + max(row[col].width for row in grid if col < len(row)) for col in columns
+    ]
     return name_ws, cell_ws
 
 
 class CoreView(BaseStateView):
     """Show why and where the core stopped, its backtrace and its stacked registers."""
 
-    # The registers box hides when the backtrace box would be shorter than this, borders included.
-    _MIN_CALLS_HEIGHT = 9
+    _MIN_BOX_HEIGHT = 3
 
     def __init__(self, controller: Any, theme: ZViewTUIAttributes):
         super().__init__(controller, theme)
@@ -114,13 +194,23 @@ class CoreView(BaseStateView):
         self._fact_attr = theme.GRAPH_B
         self._calls_box = TUIBox("Backtrace", "innermost first", theme.GRAPH_B)
         self._source_box = TUIBox("Source", "", theme.GRAPH_B)
-        self._registers_box = TUIBox("Stacked registers", "", theme.GRAPH_B)
+        self._box_attr = theme.GRAPH_B
         # Esc goes back to this view.
         self._back = ZViewState.THREAD_LIST_VIEW
         # The cursor starts at the top for each new stop.
         self._cursor_stop: CoreStop | None = None
         # The backtrace row at the top of the box.
         self.top_line = 0
+        # The call whose registers the box shows.
+        self.shown_call = 0
+        # The register the box scrolls to, kept when a resize moves it to another row.
+        self.register_first = 0
+        self.register_top = 0
+        self._register_starts = [0]
+        # Tab gives the arrows to the registers box.
+        self.is_registers_focused = False
+        # The registers box has the focus and is on screen.
+        self._is_registers_active = False
 
     def can_open(self) -> bool:
         return self.controller.core.is_live
@@ -130,10 +220,12 @@ class CoreView(BaseStateView):
             self._back = self.controller.state
 
     def keybindings(self) -> list[Keybind]:
-        bindings = [RESUME_KEYS if self.controller.core.is_halted else HALT_KEYS, BACK_KEYS]
-        if self._stopped_thread(self._stop()) is not None:
-            bindings.insert(1, THREAD_KEYS)
-        return bindings
+        return [
+            RESUME_KEYS if self.controller.core.is_halted else HALT_KEYS,
+            SHOW_KEYS,
+            FOCUS_KEYS,
+            BACK_KEYS,
+        ]
 
     def _stop(self) -> CoreStop | None:
         return self.controller.core.last_stop
@@ -148,7 +240,8 @@ class CoreView(BaseStateView):
             stdscr.addstr(height - 1, 0, f" {state}", self._frame_attr | curses.A_BOLD)
 
         if stop is not self._cursor_stop:
-            self._cursor_stop, self.cursor, self.top_line = stop, 0, 0
+            self._cursor_stop, self.top_line, self.register_first = stop, 0, 0
+            self.cursor = self.shown_call = _entry_index(stop)
 
         is_fault = stop is None or stop.reason is not None
         attr = self._error_attr if is_fault else self._fact_attr
@@ -160,15 +253,43 @@ class CoreView(BaseStateView):
 
         if stop is not None:
             calls = stop.backtrace.calls if stop.backtrace is not None else ()
-            grid = self._register_grid(stop, width)
-            registers_height = 2 + max(1, len(grid))
+            threads = self.controller.frames.latest("threads")
+            held = calls or ((_frame_call(stop.frame),) if stop.frame is not None else ())
+            call = held[min(self.shown_call, len(held) - 1)] if held else None
+            read, carried = self._register_grid(call, threads, width) if call else ([], [])
+            rows = self._call_rows(calls)
+            base = os.path.dirname(self.controller.core.build.elf_path)
             free = height - 2 - top
-            is_registers_shown = free - registers_height >= self._MIN_CALLS_HEIGHT
+            registers = read + carried
+            visible = max(2, free // 5)
+            self._register_starts = _scroll_starts(registers, visible)
+            self.register_top = bisect.bisect_right(self._register_starts, self.register_first) - 1
+            window = registers[self.register_top : self.register_top + visible]
+            first = self._register_starts[self.register_top] + 1
+            legend = _registers_footer(
+                first,
+                first + sum(map(len, window)) - 1,
+                sum(map(len, registers)),
+                any(not cell.is_read for row in window for cell in row),
+            )
+            registers_height = 2 + visible
+            is_registers_shown = free - registers_height >= self._MIN_BOX_HEIGHT
+            self._is_registers_active = self.is_registers_focused and is_registers_shown
             if is_registers_shown:
                 free -= registers_height
-            self._draw_calls(stdscr, calls, self._call_rows(calls), top, free, width)
+            is_calls_focused = not self._is_registers_active
+            self._draw_calls(stdscr, calls, rows, base, top, free, width, is_calls_focused)
             if is_registers_shown:
-                self._draw_registers(stdscr, grid, top + free, registers_height, width)
+                self._draw_registers(
+                    stdscr,
+                    call,
+                    registers,
+                    legend,
+                    self._is_registers_active,
+                    top + free,
+                    registers_height,
+                    width,
+                )
 
         self._render_status(stdscr, width, height - 2)
         stdscr.refresh()
@@ -222,10 +343,6 @@ class CoreView(BaseStateView):
             y += 3
         return y
 
-    def _stopped_thread(self, stop: CoreStop | None) -> str | None:
-        """Return the name of the thread that ran the stopped code, if the thread list has it."""
-        return self._listed_thread(stop.thread) if stop is not None else None
-
     def _listed_thread(self, address: int | None) -> str | None:
         """Return the name of the thread at ``address`` if the thread list has it, else ``None``."""
         return thread_name(self.controller.frames.latest("threads"), address)
@@ -253,14 +370,16 @@ class CoreView(BaseStateView):
         stdscr: curses.window,
         calls: tuple[Call, ...],
         rows: list[CallRow],
+        base: str,
         y: int,
         height: int,
         width: int,
+        is_focused: bool,
     ) -> None:
         calls_w = width // 2
-        self._calls_box.draw(stdscr, y, 0, height, calls_w)
         self._source_box.draw(stdscr, y, calls_w, height, width - calls_w)
         if not calls:
+            self._calls_box.draw(stdscr, y, 0, height, calls_w, is_focused=is_focused)
             stdscr.addstr(y + 1, 2, "The backtrace is empty."[: calls_w - 4])
             return
         self.cursor = max(0, min(self.cursor, len(calls) - 1))
@@ -273,6 +392,8 @@ class CoreView(BaseStateView):
             self.top_line = cursor_row - visible + 1
         elif first_row < self.top_line:
             self.top_line = max(0, first_row)
+        scroll = (self.top_line, visible, len(rows))
+        self._calls_box.draw(stdscr, y, 0, height, calls_w, scroll=scroll, is_focused=is_focused)
 
         room = calls_w - 4
         name_w = max((len(row.name) for row in rows if row.site), default=0)
@@ -286,28 +407,31 @@ class CoreView(BaseStateView):
             attr = self._cursor_attr if row.index == self.cursor else row.attr
             stdscr.addstr(y + 1 + i, 2, _fit_str(text, room, "<"), attr)
 
-        self._draw_source(stdscr, calls, y + 1, calls_w + 2, width - calls_w - 4, height - 2)
+        room = width - calls_w - 4
+        self._draw_source(stdscr, calls, base, y + 1, calls_w + 2, room, height - 2)
 
     def _draw_source(
-        self, stdscr: curses.window, calls: tuple[Call, ...], y: int, x: int, room: int, rows: int
+        self,
+        stdscr: curses.window,
+        calls: tuple[Call, ...],
+        base: str,
+        y: int,
+        x: int,
+        room: int,
+        rows: int,
     ) -> None:
-        call = calls[self.cursor]
-        location = call.location
-        hints = (
-            (self.cursor == 0, "The core halted here."),
-            (call.is_exception_entry, "The core stacked this pc when the exception began."),
-            (True, "This is a return address, so its line is the call to the function above."),
-        )
-        hint = next(text for applies, text in hints if applies)
+        location = calls[self.cursor].location
+        hint = _source_hint(calls, self.cursor)
         path, line = location.site if location.site is not None else ("-", "-")
         label_w = 10
         value_room = max(1, room - label_w)
-        fields = (
-            ("Function", location.symbol or "-"),
-            ("Offset", f"{location.offset:#x}"),
-            ("Address", f"0x{location.address:08x}"),
-            ("Line", str(line)),
+        values = (
+            location.symbol or "-",
+            f"{location.offset:#x}",
+            f"0x{location.address:08x}",
+            str(line),
         )
+        fields = tuple(zip(SOURCE_LABELS, values, strict=True))
         hint_lines = textwrap.wrap(hint, max(1, room))[:rows]
         for i, text in enumerate(hint_lines):
             stdscr.addstr(y + i, x, text, self._note_attr)
@@ -316,7 +440,6 @@ class CoreView(BaseStateView):
         if rows <= 0:
             return
 
-        base = os.path.dirname(self.controller.core.build.elf_path)
         tree_rows = max(0, rows - len(fields))
         tree = _path_tree(path, base, tree_rows) if location.site is not None else []
         for i, (label, _) in enumerate((*fields, ("File", ""))[:rows]):
@@ -339,57 +462,67 @@ class CoreView(BaseStateView):
             stdscr.addstr(top + i, x + label_w + indent, "└ ", self._dim_attr)
             stdscr.addstr(top + i, x + label_w + indent + 2, part[: value_room - indent - 2], attr)
 
-    def _register_grid(self, stop: CoreStop, width: int) -> list[list[RegisterCell]]:
+    @staticmethod
+    def _register_grid(
+        call: Call, threads: Sequence, width: int
+    ) -> tuple[list[list[RegisterCell]], list[list[RegisterCell]]]:
         """
-        Return the stacked registers as rows of four cells if each fits whole
-        in its share of ``width``, else as rows of two.
+        Return the rows of the call's read registers, and the rows of its
+        carried ones. A row holds as many cells as ``width`` gives every name,
+        value and whole note: eight, six, four or two. Notes are cut to the
+        room left. A carried value starts with ``~``.
         """
-        frame = stop.frame
-        if frame is None:
-            return []
-        threads = self.controller.frames.latest("threads")
-        scratch = (
-            ("r0", frame.r0),
-            ("r1", frame.r1),
-            ("r2", frame.r2),
-            ("r3", frame.r3),
-            ("r12", frame.r12),
-        )
         cells = [
-            *(
-                RegisterCell(
-                    name,
-                    f"0x{value:08x}",
-                    register_place(value, frame.holders.get(name), threads) or "",
-                )
-                for name, value in scratch
-            ),
-            RegisterCell("lr", place(frame.lr)),
-            RegisterCell("pc", place(frame.pc)),
-            RegisterCell("xpsr", f"0x{frame.xpsr:08x}", xpsr_text(frame.xpsr)),
+            RegisterCell(
+                name,
+                _register_mark(call, name)
+                + (place(call.location) if name == "pc" else f"0x{value:08x}"),
+                _register_note(name, value, call.holders.get(name), threads),
+                name in call.read,
+            )
+            for name, value in call.registers.items()
         ]
-        wide = [cells[i : i + 4] for i in range(0, len(cells), 4)]
-        _, cell_ws = _column_widths(wide)
-        if all(cell_w < (width - 4) // 4 for cell_w in cell_ws):
-            return wide
-        return [cells[i : i + 2] for i in range(0, len(cells), 2)]
+        name_w = max((len(cell.name) for cell in cells), default=0)
+        columns = next(
+            (
+                count
+                for count in range(8, 2, -2)
+                if all(cell.width + 1 + name_w < (width - 4) // count for cell in cells)
+            ),
+            2,
+        )
+        read = [cell for cell in cells if cell.is_read]
+        carried = [cell for cell in cells if not cell.is_read]
+        return (
+            [read[i : i + columns] for i in range(0, len(read), columns)],
+            [carried[i : i + columns] for i in range(0, len(carried), columns)],
+        )
 
     def _draw_registers(
         self,
         stdscr: curses.window,
-        grid: list[list[RegisterCell]],
+        call: Call | None,
+        registers: list[list[RegisterCell]],
+        legend: str,
+        is_focused: bool,
         y: int,
         height: int,
         width: int,
     ) -> None:
-        self._registers_box.draw(stdscr, y, 0, height, width)
-        if not grid:
-            stdscr.addstr(y + 1, 2, "There is no exception frame."[: width - 4], self._dim_attr)
+        title = "Registers" if call is None else f"Registers of {place(call.location)}"
+        scroll = (self.register_top, height - 2, len(registers))
+        box = TUIBox(title, legend, self._box_attr)
+        box.draw(stdscr, y, 0, height, width, scroll=scroll, is_focused=is_focused)
+        if not registers:
+            stdscr.addstr(
+                y + 1, 2, "ZView could not read the registers."[: width - 4], self._dim_attr
+            )
             return
 
-        columns = len(grid[0])
+        grid = registers[self.register_top : self.register_top + height - 2]
+        columns = max(map(len, registers))
         share = (width - 4) // columns
-        name_ws, cell_ws = _column_widths(grid)
+        name_ws, cell_ws = _column_widths(registers)
         is_even = all(cell_w < share for cell_w in cell_ws)
         starts = [
             2 + col * share + ((share - cell_ws[col]) // 2 if is_even else 0)
@@ -401,26 +534,31 @@ class CoreView(BaseStateView):
                 stdscr.addstr(y + 1 + r, x, f"{cell.name:>{name_ws[col]}}", self._dim_attr)
                 x += name_ws[col] + 1
                 end = min(width - 2, 2 + (col + 1) * share - 1)
-                stdscr.addstr(y + 1 + r, x, cell.value[: max(0, width - 2 - x)], curses.A_BOLD)
+                value_attr = curses.A_BOLD if cell.is_read else self._dim_attr
+                stdscr.addstr(y + 1 + r, x, cell.value[: max(0, width - 2 - x)], value_attr)
                 note = cell.shown_note(end - x - len(cell.value) - 1)
                 if note:
                     stdscr.addstr(y + 1 + r, x + len(cell.value) + 1, note, self._dim_attr)
 
     def handle_input(self, key: int) -> ZViewState | None:
         match key:
+            case curses.KEY_DOWN if self._is_registers_active:
+                row = min(self.register_top + 1, len(self._register_starts) - 1)
+                self.register_first = self._register_starts[row]
+            case curses.KEY_UP if self._is_registers_active:
+                self.register_first = self._register_starts[max(0, self.register_top - 1)]
             case curses.KEY_DOWN:
                 stop = self._stop()
                 calls = stop.backtrace.calls if stop is not None and stop.backtrace else ()
                 self.cursor = max(0, min(self.cursor + 1, len(calls) - 1))
             case curses.KEY_UP:
                 self.cursor = max(0, self.cursor - 1)
+            case SpecialCode.TAB:
+                self.is_registers_focused = not self.is_registers_focused
+            case curses.KEY_ENTER | SpecialCode.NEWLINE | SpecialCode.RETURN:
+                self.shown_call, self.register_first = self.cursor, 0
             case SpecialCode.HALT:
                 self._toggle_halt()
-            case curses.KEY_ENTER | SpecialCode.NEWLINE | SpecialCode.RETURN:
-                name = self._stopped_thread(self._stop())
-                if name is not None:
-                    self.controller.detailing_thread = name
-                    return ZViewState.THREAD_DETAIL_VIEW
             case SpecialCode.ESCAPE:
                 return self._back
         return None
