@@ -50,8 +50,8 @@ class SiteValue(NamedTuple):
     """
     An info box value naming where its location is in the source.
 
-    The symbol prefixes the cell when ``is_symbol_shown``, for a value the row
-    does not already name.
+    The symbol prefixes the cell when ``is_symbol_shown`` is true. It is true
+    for a value the row does not already name.
     """
 
     location: Location

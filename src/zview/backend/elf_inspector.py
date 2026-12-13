@@ -199,8 +199,7 @@ class ElfInspector:
 
         Security: the raw bytes are HMAC-SHA256 verified before marshal.load()
         is called. A maliciously crafted cache file will fail the signature
-        check and be rejected without ever touching deserialization. This is a
-        stretch, but better safe than sorry.
+        check and be rejected without ever touching deserialization.
         """
         if not self._cache_file.exists():
             return False
@@ -701,9 +700,8 @@ class ElfInspector:
 
         The returned list is deduplicated (a symbol appearing in multiple
         compilation units is reported only once) and preserves DWARF
-        discovery order: critical for downstream consumers (ZScraper's
-        polling loop, recording/replay lockstep) that depend on a stable
-        iteration order across processes.
+        discovery order. ZScraper's polling loop and recording/replay
+        lockstep depend on this order being stable across processes.
         """
         if struct_name not in self._struct_variables:
             return None

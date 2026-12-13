@@ -35,7 +35,7 @@ class Threads(Kind):
         ),
         "runtime.is_active": FieldDoc("It ran since the previous poll."),
         "runtime.stack_watermark": FieldDoc(
-            "The most of its stack it ever used, which holds between polls. Null without "
+            "The most of its stack it has ever used. It is kept between polls. Null without "
             "CONFIG_INIT_STACKS.",
             Unit.BYTES,
         ),
@@ -52,15 +52,15 @@ class Threads(Kind):
         **location_fields("entry", "its entry function", "defined"),
         "is_idle": FieldDoc("The idle thread of a CPU. zview lists it nowhere."),
         "is_dead": FieldDoc(
-            "It ended, by returning from its entry function or by an abort, a fatal error's "
-            "included. Its other fields are as last read alive, its shares 0."
+            "It ended, by returning from its entry function or by an abort, including one "
+            "from a fatal error. Its other fields are as last read alive, its shares 0."
         ),
     }
 
     def state(self, info: ThreadInfo) -> State | None:
         """
-        Dead, or its CPU share, busy when it ran in the last frame, on a build
-        that counts usage.
+        A dead thread's state is dead. On a build that counts usage, a live
+        thread's state is its CPU share, busy when it ran in the last frame.
         """
         runtime = info.runtime
         if info.is_dead:

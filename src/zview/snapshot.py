@@ -37,8 +37,8 @@ def dump_single_frame(
 ) -> dict:
     """
     Return the Nth valid polling frame (1-indexed; default 1), with only the
-    rows ``selection`` reads. A live target reads only those, and a recording,
-    which holds the reads it was made with, is filtered after.
+    rows ``selection`` reads. A live target reads only those rows. A recording
+    has the reads it was made with, so its frames are filtered after.
     Raises ``ValueError`` for ``frame < 1``, ``RuntimeError`` on fatal scraper
     error or recording exhaustion, ``TimeoutError`` past ``timeout`` seconds.
     ``timeout`` defaults to ``max(5.0, frame * max(period, 0.1) * 5.0)``.
@@ -94,13 +94,15 @@ def record_session(
     (seconds) or ``frames`` (count). Captures fragmentation maps for every
     heap so replay can navigate to any heap detail without drift. A live
     target reads only the rows ``selection`` reads, and the header says so;
-    a replay keeps its recording's. The header holds ``source``, the runner,
-    target and clock read through, beside ``period``. Returns frame count.
+    a replay keeps its recording's. The header has ``source``, which names
+    the runner, target and clock the session is read through, and ``period``.
+    Returns frame count.
     """
     if duration is None and frames is None:
         raise ValueError("record_session requires either duration or frames bound")
 
-    # Checked on the bare backend, so the read stays out of the recording.
+    # The image is checked on the backend itself, not the recorder, so the
+    # read stays out of the recording.
     if backend.is_live:
         backend.connect()
         verify_target_image(backend, elf_path)

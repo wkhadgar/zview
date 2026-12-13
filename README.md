@@ -53,7 +53,7 @@ manifest:
   projects:
     - name: zview
       url: https://github.com/wkhadgar/zview
-      revision: v0.33.0
+      revision: v0.33.1
       path: modules/tools/zview
       west-commands: scripts/west-commands.yml
 ```
@@ -148,7 +148,7 @@ west zview live -e build/zephyr/zephyr.elf -r jlink -t nRF5340_xxAA
 
 ## Commands
 
-ZView is invoked through one of four commands. Bare `zview` with no command runs `live`.
+ZView is invoked through one of four commands. `zview` with no command runs `live`.
 
 | Command | Purpose | TUI |
 | --- | --- | --- |
@@ -169,10 +169,10 @@ ZView is invoked through one of four commands. Bare `zview` with no command runs
 | `--frequency` | `live`, `record`, `dump` | SWD clock of `-r pyocd` and `-r jlink`, in Hz or with a `k` or `M` suffix (default: `4M` on pyocd, the J-Link's own on jlink). Lower it if long wires give read errors. |
 | `--period` | `live`, `record`, `dump` | Minimum polling period in seconds (default: `0.10`). A frame that takes longer is followed by the next one right away. |
 | `--usage-window` | `live`, `replay` | Sum the CPU and load shares over the last N polls, up to 64 (default: `1`, each poll alone). |
-| `--match` | all | Read only the rows this line matches, the line **/** edits (default: `*`). `--match '*, heaps:!*'` reads everything but the heaps. |
+| `--match` | all | Read only the rows that match this line, written as in the **/** prompt (default: `*`). `--match '*, heaps:!*'` reads everything but the heaps. |
 | `--profile` | all | Take the options not given from this profile of the nearest `zview.toml` (default: the file's default profile, if it names one). |
 
-Patterns follow two rules. Excludes always win: `threads:worker*, !worker_3` skips `worker_3`. A group's own includes replace the bare ones: `*, heaps:min_*` narrows only the heaps.
+Patterns follow two rules. Excludes always win: `threads:worker*, !worker_3` skips `worker_3`. A group's own includes replace the includes that name no group: `*, heaps:min_*` narrows only the heaps.
 
 The groups are `threads`, `heaps`, `semaphores`, `mutexes`, `msgqs`, `mem_slabs`, `workqs` and `timers`. Reading fewer rows makes each frame shorter. A recording keeps the selection it was made with, and a replay reads the same rows. On `replay` and `dump -i` the line filters only what is shown, and `replay` starts from the recording's own line. A pattern that matches no row is reported, in the message log on `live` and `replay`, and on stderr otherwise.
 
@@ -241,15 +241,15 @@ west zview live -e build/zephyr/zephyr.elf -r gdb -t localhost:1234
 
 ## Navigation
 
-ZView acts as a TUI. Navigate with **UP** and **DOWN** arrows from the default view:
+In the TUI, navigate with **UP** and **DOWN** arrows from the default view:
 
 * **?**: Open the contextual help overlay listing every binding active in the current view.
-* **m**: Open the message log, holding the last reported messages with the time each arrived.
-  The status row is reclaimed by the poll heartbeat, so this is where messages stay readable.
+* **m**: Open the message log, listing the last reported messages with the time each arrived.
+  The poll overwrites the status row, so messages stay readable here.
 * **ENTER**: Get details for the selected thread or kernel object (hit ENTER again, or **Esc**, to return).
 * **S / I**: Sort the data and invert the sorting order.
 * **k**: Access the **Kernel Objects** view listing semaphores, mutexes, message queues, memory slabs, heaps, work queues and timers (hit k again to return).
-* **x**: Mute the selected thread or object. It stays listed, dimmed, with its last values, and is no longer read. A muted thread's usage counter still is, since each CPU share is of every thread's cycles. **ENTER** on a muted row unmutes it, so its detail view is tracked.
+* **x**: Mute the selected thread or object. It stays listed, dimmed, with its last values, and is no longer read. ZView still reads a muted thread's usage counter, because each CPU share is computed from the cycles of every thread. **ENTER** on a muted row unmutes it, so its detail view is tracked.
 * **/**: Edit the row patterns on the line `--match` takes: `GLOB`, `GROUP:GLOB`, or `!GLOB` and `GROUP:!GLOB` to exclude, comma separated. **ENTER** applies the line, **Esc** drops it.
 * **+ / -**: In the thread views, sum the CPU and load shares over twice or half the polls, from 1 up to 64. The bottom bar shows the count above 1.
 * **r**: Soft refresh, re-walks the kernel thread list and clears runtime baselines.
@@ -280,11 +280,11 @@ Press **k** for every statically declared `k_sem`, `k_mutex`, `k_msgq`, `k_mem_s
 the thread that holds each lock, queues with their fill level, slabs and heaps with what
 they have handed out, work queues with the work waiting to run, and timers with whether
 they run and how often. The aggregate row on top sums
-the objects listed, and takes a type's own wording when **/** leaves only that type read.
+the objects listed. When the **/** patterns leave only one type read, the row uses that type's wording.
 
 ![Kernel objects list](docs/assets/kernel_objects.gif)
 
-**ENTER** opens the selected object on its own history.
+**ENTER** opens the selected object's detail view, with its history.
 
 <details>
 <summary><strong>See each object's view</strong></summary>
@@ -294,7 +294,7 @@ A mutex carries its owner, lock depth, the threads queued behind it, and a per-f
 
 ![Mutex detail](docs/assets/mutex_detail.gif)
 
-A semaphore plots its count against the limit over time, so a sweep from empty to full and the burst that drains it read visually.
+A semaphore plots its count against the limit over time, so a sweep from empty to full and the burst that drains it show on the graph.
 
 ![Semaphore detail](docs/assets/semaphore_detail.gif)
 
@@ -395,7 +395,7 @@ Then attach ZView:
 west zview live -r gdb -t localhost:1234
 ```
 
-> **Note:** Due to GDB server limitations, when using `-r gdb` the target is briefly halted prior to memory reads. Be aware of this side effect.
+> **Note:** Due to GDB server limitations, when using `-r gdb` the target is briefly halted prior to memory reads.
 
 </details>
 
@@ -403,7 +403,7 @@ west zview live -r gdb -t localhost:1234
 <summary><strong>Kernel object coverage</strong></summary>
 <br>
 
-Only statically declared objects are listed. `K_SEM_DEFINE`, `K_MUTEX_DEFINE`, `K_MSGQ_DEFINE`, `K_MEM_SLAB_DEFINE`, `K_HEAP_DEFINE` and friends define globals, which ZView finds while parsing the ELF: at the address their DWARF location gives, or through the symbol table for one the debug information only declares. An object created at runtime is no global and never appears in the view. Nor does one the linker drops: an object no code touches is garbage collected out of the image, however statically it was declared.
+Only statically declared objects are listed. `K_SEM_DEFINE`, `K_MUTEX_DEFINE`, `K_MSGQ_DEFINE`, `K_MEM_SLAB_DEFINE`, `K_HEAP_DEFINE` and friends define globals, which ZView finds while parsing the ELF: at the address their DWARF location gives, or through the symbol table for one the debug information only declares. An object created at runtime is not a global and never appears in the view. An object the linker drops does not appear either: an object no code touches is garbage collected out of the image, however statically it was declared.
 
 > **Note:** Waiter lists need a `sys_dlist_t` wait queue, Zephyr's default (`CONFIG_WAITQ_SIMPLE`). Under `CONFIG_WAITQ_SCALABLE` the queue is a red-black tree, and the waiters column reads `?` instead of a count.
 
@@ -415,9 +415,9 @@ Only statically declared objects are listed. `K_SEM_DEFINE`, `K_MUTEX_DEFINE`, `
 
 ZView achieves a minimal footprint by avoiding on-target processing or UART/Shell output. It utilizes the debug probe's ability to read memory through the AHB-AP (a MEM-AP on the system bus) without halting the CPU. By parsing the ELF file, ZView identifies kernel object locations, performs analysis of stack watermarks, thread CPU usages, and executes a deterministic walk of physical heap chunks to map memory fragmentation.
 
-Every value is sampled at the polling period, so state that appears and disappears between two polls is never seen: a lock taken and released, a thread that starts and exits, an allocation made and freed. The high-water marks are the exception, since the watermarks of a stack, a slab and a heap hold their maximum between reads. Zephyr counts a thread's cycles only as it is switched out, so a poll alone shows each thread's run at its switch: a poll faster than the run reads it idle, then the whole run at once. `--usage-window` and **+ / -** sum the CPU and load shares over more polls.
+Every value is sampled at the polling period, so state that appears and disappears between two polls is never seen: a lock taken and released, a thread that starts and exits, an allocation made and freed. The high-water marks are the exception, since the watermarks of a stack, a slab and a heap hold their maximum between reads. Zephyr counts a thread's cycles only when it is switched out, so a single poll sees a thread's run only after the run ends: a poll shorter than the run reads the thread as idle, then the whole run at once. `--usage-window` and **+ / -** sum the CPU and load shares over more polls.
 
-> **Note:** The `idle` thread is implicit and only expresses itself on the used CPU %, when available.
+> **Note:** The `idle` thread is not listed. It shows only in the CPU %, when that is available.
 
 </details>
 

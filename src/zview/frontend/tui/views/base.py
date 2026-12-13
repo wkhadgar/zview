@@ -147,8 +147,8 @@ class BaseStateView:
         stdscr.move(footer_row, 0)
         stdscr.clrtoeol()
         with contextlib.suppress(curses.error):
-            # This is needed since curses try to advance the cursor to the next
-            # position, wich is outside the terminal, we safely ignore this.
+            # Writing the last cell moves the cursor outside the terminal, and
+            # curses raises an error for it. The error is ignored.
             stdscr.addstr(footer_row, 0, f"{footer_hint:>{width}}", self._frame_attr)
 
     def keybindings(self) -> list[Keybind]:
@@ -156,7 +156,7 @@ class BaseStateView:
         return []
 
     def reads(self, patterns: Selection) -> Selection:
-        """What the view reads of the rows ``patterns`` read, as the core is told to."""
+        """Return what the view reads of the rows ``patterns`` read. The core is told to read it."""
         return patterns
 
     def can_open(self) -> bool:
@@ -175,8 +175,9 @@ class BaseStateView:
     @staticmethod
     def _draw_header(stdscr: curses.window, x: int, header: str, room: int, width: int) -> None:
         """
-        ``header`` centred in ``room`` columns at ``x`` on the header row, moved
-        left into the space before it when a sort mark would pass the screen's edge.
+        Draw ``header`` centred in ``room`` columns at ``x`` on the header row.
+        When a sort mark would pass the screen's edge, the header moves left
+        into the space before it.
         """
         cell = f"{header:^{room}}"
         x = max(0, min(x, width - len(cell)))
@@ -184,8 +185,9 @@ class BaseStateView:
 
     def _bar_count(self, count: str, room: int) -> str:
         """
-        ``count``, then the groups off, the patterns, the rows muted in this
-        view and the polls its CPU shares are summed over, cut to ``room`` columns.
+        Return ``count`` and its notes, cut to ``room`` columns. The notes name
+        the groups turned off, the patterns, the rows muted in this view, and
+        the polls its CPU shares are summed over.
         """
         selection = self.controller.selection
         # What the view reads of every row.

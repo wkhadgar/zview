@@ -59,8 +59,9 @@ class ZScraper:
         )
         self._m_scraper.endianess = "<" if self._endianess == "little" else ">"
 
-        # One of each group per ELF, in the order a frame reads them, and per
-        # group key whether it is read and the rows its discover found.
+        # One instance of each group for this ELF, in the order a frame reads
+        # them. Per group key, ``available`` tells whether the group is read and
+        # ``rows`` has the rows its discover found.
         self.groups: dict[str, Group] = {cls.key: cls() for cls in GROUPS}
         self.available: dict[str, bool] = {}
         self.rows: dict[str, dict] = {key: {} for key in self.groups}
@@ -72,7 +73,7 @@ class ZScraper:
         self.waitq_flavor: compat.WaitQFlavor = compat.waitq_flavor(self._elf_inspector)
 
         self._layout = self._resolve_layout()
-        # Each group's live parts start on, and a replay keeps those its recording names.
+        # Each group's live parts start on. A replay keeps only those its recording names.
         self.parts = {
             part for group in self.groups.values() for part in group.live_parts(self._session())
         }
@@ -242,7 +243,8 @@ class ZScraper:
             if not self.available[group.key]:
                 continue
             if not self.selection.reads_group(group.key):
-                # Read again, the group seeds its baselines afresh, not from before the gap.
+                # When the group is read again, it seeds its baselines afresh, not from
+                # before the gap.
                 group.reset()
                 continue
 

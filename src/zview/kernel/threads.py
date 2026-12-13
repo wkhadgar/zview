@@ -250,8 +250,10 @@ def _with_dead(
     listed: dict[str, ThreadInfo], static: dict[str, ThreadInfo], max_threads: int
 ) -> dict[str, ThreadInfo]:
     """
-    ``listed``, the kernel's threads, then the dead ones of ``static`` it no
-    longer holds, kept apart by address where a name repeats, up to ``max_threads``.
+    Return ``listed``, the kernel's threads, followed by the dead threads of
+    ``static`` that ``listed`` no longer has. A dead thread whose name is taken
+    gets its address added to its name. No dead thread is added once there are
+    ``max_threads`` threads.
     """
     threads = dict(listed)
     addresses = {thread.address for thread in listed.values()}
@@ -280,14 +282,16 @@ class Threads(Group):
         THREAD_ENTRY_FIELDS,
         THREAD_QNODE_FIELDS,
     )
-    # The metadata bytes in one read and the entry pointer once per thread,
-    # the stack scan skipped on a build that leaves its stacks unfilled,
-    # every thread's usage counter read first, as of one instant, the scan
-    # started above the stack sentinel, threads that share a name kept apart,
-    # the threads' counters read on a build without the kernel-wide one, those
-    # counters read in one pass however the stamps moved, and the static
-    # threads that ended kept and read. A recording taken before each holds
-    # those reads the way they were made then.
+    # merged_thread_meta reads the metadata bytes in one read and the entry
+    # pointer once per thread. unfilled_stacks skips the stack scan on a build
+    # that leaves its stacks unfilled. usage_snapshot reads every thread's usage
+    # counter first, as of one instant. stack_sentinel starts the scan above
+    # the stack sentinel. distinct_names keeps apart threads that share a name.
+    # thread_usage_alone reads the threads' counters on a build without the
+    # kernel-wide one. single_usage_pass reads those counters in one pass
+    # however the stamps moved. dead_threads keeps and reads the static threads
+    # that ended. A recording made before a part existed replays its reads as
+    # they were made then.
     parts = (
         "merged_thread_meta",
         "unfilled_stacks",
@@ -329,8 +333,10 @@ class Threads(Group):
     @staticmethod
     def _counts_usage(session: Session) -> bool:
         """
-        The threads' cycle counters are read: the build has them and, unless
-        the session reads them alone, the kernel-wide counter beside them.
+        Tell whether the threads' cycle counters are read. They are when the
+        build has them and also has the kernel-wide counter. Without the
+        kernel-wide counter, they are read only when the session has the
+        ``thread_usage_alone`` part.
         """
         layout = session.layout
         return layout.thread_usage is not None and (
@@ -405,9 +411,10 @@ class Threads(Group):
 
     def live_parts(self, session: Session) -> frozenset[str]:
         """
-        Every part, but the scan skip on a build that fills its stacks, the
-        usage snapshot on one that counts no usage, and the sentinel on one
-        that places none.
+        Return every part, with three exceptions. ``unfilled_stacks`` is off on
+        a build that fills its stacks. ``usage_snapshot`` is off on a build
+        without thread usage counters. ``stack_sentinel`` is off on a build
+        without the stack sentinel.
         """
         off = {
             "unfilled_stacks": has_kconfig(session.elf, CONFIG_INIT_STACKS),
@@ -518,7 +525,7 @@ class Threads(Group):
                 list(self.infos),
                 layout.thread_usage,
                 self._usage_stamps,
-                # A recording from before the single pass read a moved pass again.
+                # A recording from before the single pass made a second pass when a stamp moved.
                 attempts=1 if session.has_part("single_usage_pass") else 2,
             )
         except Exception as e:
@@ -537,8 +544,8 @@ class Threads(Group):
         summed: dict[int, int],
     ) -> dict:
         """
-        Read a thread's watermark and metadata, beside its share of ``summed``,
-        active when it ran in this frame's ``deltas``.
+        Read a thread's watermark and metadata, and take its usage share from
+        ``summed``. The thread is active when it ran in this frame's ``deltas``.
         """
         scraper, layout = session.scraper, session.layout
         usage_delta = deltas.get(thread.address, 0)

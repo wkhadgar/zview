@@ -22,7 +22,7 @@ from zview.selection import Selection
 
 logger = logging.getLogger("zview.core")
 
-# Faults in a row a poll goes on after.
+# The number of faults in a row that ends a poll.
 MAX_TOLERATED_ERRORS = 3
 # Events kept for a frontend that only reads the core's state.
 EVENTS_KEPT = 256
@@ -67,13 +67,15 @@ class Core:
         # What the frontend shows: the session's selection, then what it changes.
         self.selection: Selection = scraper.selection
         self.frames = FrameHistory()
-        # The period of the poll ``start`` runs, kept for the next one, and its thread.
+        # The period of the poll ``start`` runs, kept for the next one. The poller
+        # is that poll's thread.
         self.period: float | None = None
         self._poller: threading.Thread | None = None
         self._stop = threading.Event()
         # Held while a start or a stop changes the poller.
         self._lifecycle = threading.Lock()
-        # Held over each frame's reads, so a refresh never reads beside the poll.
+        # Held during each frame's reads, so a refresh never reads at the same time
+        # as the poll.
         self._reading = threading.Lock()
         self._faults = 0
         self._frames_read = 0
@@ -96,8 +98,9 @@ class Core:
 
     def check(self, selection: Selection) -> tuple[str, ...]:
         """
-        One warning per pattern of ``selection`` the latest discovery found no
-        row for. Raises ``ValueError`` when it names a group no frame holds.
+        Return one warning for each pattern of ``selection`` that matches no row
+        of the latest discovery. Raises ``ValueError`` when it names a group no
+        frame holds.
         """
         self.scraper.check_selection(selection)
         return self.scraper.unmatched(selection)
@@ -105,8 +108,9 @@ class Core:
     @property
     def usage_window(self) -> int:
         """
-        The polls the CPU and load shares are summed over, 1 on a recording
-        from before the usage snapshot, whose shares are of each poll alone.
+        The number of polls the CPU and load shares are summed over. It is 1 on
+        a recording from before the usage snapshot, whose shares are of each
+        poll alone.
         """
         summed = "usage_snapshot" in self.scraper.parts
         return self.scraper.groups["threads"].usage_window if summed else 1
@@ -154,7 +158,8 @@ class Core:
     def start(self, period: float, frames: int | None = None) -> None:
         """
         Poll with ``period`` on a thread of its own, unless a poll is running.
-        A stop from before this call is for no poll, and one after it ends this one.
+        A stop called before this call does not affect the new poll. A stop
+        called after it ends this poll.
         """
         with self._lifecycle:
             if self.is_polling:
@@ -195,9 +200,9 @@ class Core:
 
     def detail(self, group: str, address: int | None) -> None:
         """
-        Read the object at ``address`` in full, as a detail view shows it, or
-        no object of ``group`` in full. ``detail_fields`` names the groups that
-        have a full read.
+        Read the object of ``group`` at ``address`` in full, as a detail view
+        shows it. With ``address`` None, no object of ``group`` is read in
+        full. ``detail_fields`` names the groups that have a full read.
         """
         with self._reading:
             self.scraper.groups[group].detailed = address
@@ -260,9 +265,9 @@ class Core:
 
     def _publish(self, item: Frame | Notice | Fatal | ReplayEnd) -> None:
         """
-        Keep what ``item`` says of the poll, then put it on ``events``. Full,
-        they drop a frame or a notice, and an end of the poll takes the place
-        of the oldest event.
+        Update the status and the last fault from ``item``, then put it on
+        ``events``. When ``events`` is full, a frame or a notice is dropped,
+        and an end of the poll replaces the oldest event.
         """
         match item:
             case Fatal(text):

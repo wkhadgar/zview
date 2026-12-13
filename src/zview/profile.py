@@ -93,10 +93,11 @@ def apply(
     base: Path,
 ) -> dict[str, object]:
     """
-    Set each option of ``profile`` not typed on the command line, an -i or -r left
-    empty counting as untyped, and a relative path joined to ``base``. Returns the options
-    left unused as the other source was picked. Raises ``ProfileError`` for an unknown
-    option, a bad value, or both sources with none picked.
+    Set each option of ``profile`` that was not typed on the command line. An -i
+    or -r left empty counts as untyped. A relative path is joined to ``base``.
+    Returns the options left unused because the other source was picked.
+    Raises ``ProfileError`` for an unknown option, a bad value, or both
+    sources with none picked.
     """
     actions = {action.dest: action for action in commands[args.cmd]._actions}
     known = {action.dest for parser in commands.values() for action in parser._actions}

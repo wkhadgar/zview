@@ -193,12 +193,14 @@ class ThreadListView(BaseStateView):
 
         if not threads:
             no_threads_strs = (
-                "No threads found on kernel.",
-                "If you had any, they are probably dead.",
-                "You may try to refresh (r) the thread list.",
+                "No threads found in the kernel.",
+                "Press r to refresh the thread list.",
             )
             if not self.controller.selection.reads_group("threads"):
-                no_threads_strs = ("Threads are not read.", "/ edits the patterns.")
+                no_threads_strs = (
+                    "The patterns leave out the threads.",
+                    "Press / to edit the patterns.",
+                )
             for i, _str in enumerate(no_threads_strs):
                 stdscr.addstr(height // 2 + i, width // 2 - len(_str) // 2, _str)
 

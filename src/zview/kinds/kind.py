@@ -135,8 +135,8 @@ class Kind(ABC):
     ``label`` and ``title`` name the kind in a table and on its aggregate row,
     ``pressure`` is the word for an info that is ``BLOCKED``, ``state`` reads
     one info at a glance, and ``listed`` says whether a table lists it. A view
-    lists the kinds its selection reads, so a kind no table lists leaves them
-    unset.
+    lists the kinds its selection reads. A kind that no table lists leaves
+    ``label`` and ``title`` unset.
     """
 
     key: ClassVar[str]
@@ -176,8 +176,9 @@ class Kind(ABC):
 
     def to_json(self, info) -> dict:
         """
-        The info's fields, then its dump line as ``line`` and its state, where
-        it has one, as ``glance``: a thread already has a ``state`` field.
+        Return the info's fields, its dump line as ``line``, and its state as
+        ``glance`` where it has one. The key is not ``state`` because a thread
+        already has a ``state`` field.
         """
         row = dataclasses.asdict(info)
         row["line"] = self.dump(info)

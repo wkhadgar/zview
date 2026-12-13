@@ -67,7 +67,7 @@ class FrameHistory:
                     self._history.setdefault(key, deque(maxlen=HISTORY_LENGTH)).append(info)
 
     def latest(self, group: str, selection: Selection | None = None) -> list:
-        """The group's infos from the last frame that read it, those ``selection`` reads."""
+        """The group's infos from the last frame that read it, only those ``selection`` reads."""
         selection = selection or Selection()
         with self._lock:
             return [i for i in self._latest.get(group, []) if selection.reads(group, i.name)]
