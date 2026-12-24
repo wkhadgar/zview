@@ -111,11 +111,11 @@ def test_read_bytes_ignores_non_task_end_and_undecodable_lines(scraper):
         "\n"
         + json.dumps({"type": "task_progress", "data": {"progressPercentage": 50}})
         + "\n"
-        + _success_stdout([0xAA, 0xBB])
+        + _success_stdout([0xAA, 0xBB, 0xCC, 0xDD])
     )
 
     with patch("zview.backend.nrfutil.subprocess.run", return_value=_completed(stdout)):
-        assert scraper.read_bytes(0x20000000, 2) == b"\xaa\xbb"
+        assert scraper.read_bytes(0x20000000, 4) == b"\xaa\xbb\xcc\xdd"
 
 
 def test_read_bytes_truncates_an_overlong_payload(scraper):
@@ -125,6 +125,28 @@ def test_read_bytes_truncates_an_overlong_payload(scraper):
         return_value=_completed(_success_stdout([1, 2, 3, 4, 5, 6])),
     ):
         assert scraper.read_bytes(0x20000000, 4) == b"\x01\x02\x03\x04"
+
+
+@pytest.mark.parametrize(
+    ("at", "amount", "wb_start", "wb_amount", "expected"),
+    (
+        (0x20000A05, 4, "0x20000a04", "8", b"\x02\x03\x04\x05"),
+        (0x20000A04, 2, "0x20000a04", "4", b"\x01\x02"),
+    ),
+)
+def test_partial_word_read_is_widened_to_whole_words(
+    scraper, at, amount, wb_start, wb_amount, expected
+):
+    """nrfutil rejects reads that are not whole words; the requested bytes are sliced out."""
+    with patch(
+        "zview.backend.nrfutil.subprocess.run",
+        return_value=_completed(_success_stdout(range(1, int(wb_amount) + 1))),
+    ) as run:
+        assert scraper.read_bytes(at, amount) == expected
+
+    cmd = run.call_args[0][0]
+    assert cmd[cmd.index("--address") + 1] == wb_start
+    assert cmd[cmd.index("--bytes") + 1] == wb_amount
 
 
 def test_zero_length_read_never_spawns_a_process(scraper):
