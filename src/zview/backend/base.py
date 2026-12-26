@@ -43,20 +43,35 @@ class ProbeReadMalformed(ProbeReadFailure):
     """Probe returned an undecodable response to a memory read."""
 
 
+class ProbeUnsupported(ProbeError):
+    """The backend cannot do what was asked of it."""
+
+
 class ReplayError(Exception):
     """Base for replay errors."""
+
+
+class CoreState(enum.Enum):
+    """Whether the core runs, as the probe sees it."""
+
+    RUNNING = "running"
+    HALTED = "halted"
+    LOCKED_UP = "locked up"
+    RESET = "held in reset"
 
 
 @dataclass(frozen=True)
 class Location:
     """
-    An address on the target. ``symbol`` names what is there and ``site`` is
-    its ``(path, line)``, each ``None`` while the ELF does not know.
+    An address on the target. ``symbol`` names what holds it, ``offset``
+    bytes into it, and ``site`` is its ``(path, line)``, each ``None`` while
+    the ELF does not know.
     """
 
     address: int
     symbol: str | None = None
     site: tuple[str, int] | None = None
+    offset: int = 0
 
 
 class Located:
@@ -369,6 +384,35 @@ class AbstractScraper(ABC):
 
     def end_batch(self):  # noqa: B027
         pass
+
+    def core_state(self) -> "CoreState | None":
+        """The core's run state, ``None`` where this backend cannot tell."""
+        return None
+
+    def halt(self) -> None:
+        """Stop the core until ``resume``."""
+        raise ProbeUnsupported(f"{type(self).__name__} cannot halt the core.")
+
+    def resume(self) -> None:
+        """Let the core run again after a ``halt``."""
+        raise ProbeUnsupported(f"{type(self).__name__} cannot resume the core.")
+
+    def read_core_registers(self, names: Sequence[str]) -> list[int]:
+        """The value of each core register in ``names``, read while halted."""
+        raise ProbeUnsupported(f"{type(self).__name__} cannot read core registers.")
+
+    def set_breakpoint(self, at: int) -> None:
+        """Set a hardware breakpoint at ``at``. The core halts when it gets there."""
+        raise ProbeUnsupported(f"{type(self).__name__} cannot set a breakpoint.")
+
+    def clear_breakpoint(self, at: int) -> None:
+        """Remove the breakpoint at ``at``."""
+        raise ProbeUnsupported(f"{type(self).__name__} cannot clear a breakpoint.")
+
+    @property
+    def direct(self) -> "AbstractScraper":
+        """The scraper that reads the probe itself, past any recording of it."""
+        return self
 
     @abstractmethod
     def read_bytes(self, at: int, amount: int) -> bytes: ...

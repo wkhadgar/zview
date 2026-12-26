@@ -67,6 +67,7 @@ def test_serialize_frame_produces_json_safe_dict():
         "address": 0x1000,
         "symbol": None,
         "site": None,
+        "offset": 0,
     }
     assert restored["threads"][0]["runtime"]["cpu"] == 1.0
     assert restored["heaps"][0]["free_bytes"] == 1024
@@ -153,7 +154,8 @@ def test_a_replayed_dump_shows_only_the_selected_groups():
         _REPLAY, period=0.001, selection=Selection(groups=frozenset({"heaps"}))
     )
 
-    assert set(frame) == {"heaps"}
+    assert set(frame) == {"heaps", "core"}
+    assert frame["core"] is None
 
 
 def test_record_session_roundtrip(tmp_path):

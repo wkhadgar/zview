@@ -171,6 +171,21 @@ class TUIProgressBar:
         stdscr.attroff(bar_color_attr)
 
 
+def _scroll_thumb(scroll: tuple[int, int, int] | None, inner: int) -> range:
+    """
+    Return the border rows, out of ``inner``, that mark the shown part.
+    ``scroll`` is (first, shown, total). The mark keeps one length, and each
+    hidden row moves it an even step. No row marks a box that shows it all.
+    """
+    if scroll is None or inner <= 0 or scroll[2] <= scroll[1]:
+        return range(0)
+    first, shown, total = scroll
+    hidden = total - shown
+    length = max(1, min(inner - 1, (shown * inner + total // 2) // total))
+    start = (min(first, hidden) * (inner - length) + hidden // 2) // hidden
+    return range(start, start + length)
+
+
 class TUIBox:
     def __init__(self, title: str, description: str, attribute: int):
         self._title: str = title
@@ -184,15 +199,24 @@ class TUIBox:
         x: int,
         height: int,
         width: int,
+        scroll: tuple[int, int, int] | None = None,
+        is_focused: bool = False,
         **kwargs,
     ):
+        """
+        Draw the box, in heavy lines when it has the focus. ``scroll`` is
+        (first, shown, total) for content that holds more rows than the box
+        shows: the right border then marks the shown part with a block bar.
+        """
         title = _truncate_str(self._title, width - 2)
         description = _truncate_str(self._description, width - 2)
 
-        horizontal_bar = "─" * (width - 2)
-        top_str = "┌" + title + horizontal_bar[len(title) :] + "┐"
-        bottom_str = "└" + description + horizontal_bar[len(description) :] + "┘"
-        side_str = "│"
+        line, top_left, top_right, bottom_left, bottom_right, side_str = (
+            "━┏┓┗┛┃" if is_focused else "─┌┐└┘│"
+        )
+        horizontal_bar = line * (width - 2)
+        top_str = top_left + title + horizontal_bar[len(title) :] + top_right
+        bottom_str = bottom_left + description + horizontal_bar[len(description) :] + bottom_right
 
         stdscr.attron(self._attr)
 
@@ -201,6 +225,8 @@ class TUIBox:
             stdscr.addstr(y + row, x, side_str)
             stdscr.addstr(y + row, x + width - 1, side_str)
         stdscr.addstr(y + height - 1, x, bottom_str)
+        for row in _scroll_thumb(scroll, height - 2):
+            stdscr.addstr(y + 1 + row, x + width - 1, "█")
 
         stdscr.attroff(self._attr)
 

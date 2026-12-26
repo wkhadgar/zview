@@ -16,7 +16,8 @@ from zview.frames import Fatal, Frame, Notice, ReplayEnd
 from zview.frontend.tui.views.base import SpecialCode, ZViewState
 from zview.frontend.tui.views.thread_detail import ThreadDetailView
 from zview.frontend.tui.views.thread_list import listed_threads
-from zview.frontend.zview_tui import ZView
+from zview.frontend.zview_tui import CORE_KEYS, ZView
+from zview.kernel.fault import CoreRegisters, CoreStop
 from zview.selection import Selection
 
 
@@ -410,6 +411,7 @@ def test_escape_drops_the_pattern_line_and_enter_selects_it(app):
         ord("/"),
         *map(ord, "idle"),
         SpecialCode.ESCAPE,
+        -1,
         ord("/"),
         SpecialCode.DELETE,
         *map(ord, "maix"),
@@ -419,7 +421,7 @@ def test_escape_drops_the_pattern_line_and_enter_selects_it(app):
     ]
     app.stdscr.getch.side_effect = keys
 
-    for _ in keys:
+    for _ in keys[1:]:
         app.process_events()
 
     assert app.selection.include == ((None, "main"),)
@@ -433,6 +435,15 @@ def test_a_pattern_line_naming_an_unknown_group_keeps_the_patterns(app):
 
     assert app.selection == Selection()
     assert app.messages[-1].text == "Error: Unknown group thread"
+
+
+def test_an_alt_key_is_not_an_escape(app):
+    app.state = ZViewState.CORE_VIEW
+    app.stdscr.getch.side_effect = [SpecialCode.ESCAPE, ord("t")]
+
+    app.process_events()
+
+    assert app.state is ZViewState.CORE_VIEW
 
 
 @pytest.mark.parametrize(
@@ -452,3 +463,22 @@ def test_only_a_second_q_quits(app, keys, is_running):
         app.process_events()
 
     assert app.is_running is is_running
+
+
+@pytest.mark.parametrize(
+    ("stuck", "reason", "state", "is_shown"),
+    [
+        (None, None, ZViewState.THREAD_LIST_VIEW, False),
+        (6, None, ZViewState.THREAD_LIST_VIEW, True),
+        (None, 0x24, ZViewState.KERNEL_OBJECT_LIST_VIEW, True),
+        (6, 0x24, ZViewState.CORE_VIEW, False),
+    ],
+    ids=["healthy", "stuck", "caught", "on the core view"],
+)
+def test_the_core_tip_shows_only_after_a_crash_on_another_view(app, stuck, reason, state, is_shown):
+    registers = CoreRegisters(0, 0, 0, Location(0), Location(0), 0, 0, 0)
+    app.core._stuck_exception = stuck
+    app.core.last_stop = CoreStop(registers, None, None, None, reason) if reason else None
+    app.state = state
+
+    assert app.pinned_keys() == ([CORE_KEYS] if is_shown else [])

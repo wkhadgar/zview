@@ -7,13 +7,25 @@
 import contextlib
 import enum
 import logging
+import os
 import queue
 import threading
 import time
 from dataclasses import dataclass
 
+from zview.backend.base import CoreState
 from zview.backend.replay import ReplayComplete
 from zview.frames import Fatal, Frame, FrameHistory, Notice, ReplayEnd
+from zview.kernel.fault import (
+    FATAL_EXCEPTIONS,
+    CoreStop,
+    FaultError,
+    FaultStatus,
+    fatal_notice,
+    state_notice,
+    stuck_exception,
+    summary,
+)
 from zview.kernel.group import BrokenFrame
 from zview.kernel.symbols import SymbolError
 from zview.kernel.threads import USAGE_WINDOW_MAX
@@ -42,15 +54,20 @@ class Status(enum.Enum):
 
 @dataclass(frozen=True)
 class Build:
-    """What the firmware fixes: the Kconfig it leaves out, and its wait queue layout."""
+    """What the firmware fixes: its ELF, the Kconfig it leaves out, and its wait queue layout."""
 
     # One notice per capability the Kconfig leaves out.
     missing: tuple[str, ...]
     is_waitq_walkable: bool
+    elf_path: str
 
     @classmethod
     def of(cls, scraper: ZScraper) -> "Build":
-        return cls(tuple(scraper.absent_features()), scraper.waitq_flavor == "simple")
+        return cls(
+            tuple(scraper.absent_features()),
+            scraper.waitq_flavor == "simple",
+            os.path.abspath(scraper.elf_path),
+        )
 
 
 class Core:
@@ -79,6 +96,15 @@ class Core:
         self._reading = threading.Lock()
         self._faults = 0
         self._frames_read = 0
+        # The core's run state at the latest frame, None until one is read.
+        self._core_state: CoreState | None = None
+        # The exception active at the latest frame, and the fatal one it stays in.
+        self._active_exception: int | None = None
+        self._stuck_exception: int | None = None
+        # True once catch_fatal is called. A reattach sets the breakpoint again.
+        self.is_catching_fatal = False
+        # What the latest halt or the fatal error catch read. A reattach clears it.
+        self.last_stop: CoreStop | None = None
 
     def select(self, selection: Selection) -> None:
         """Show what ``selection`` reads, and read only that from a live target."""
@@ -140,7 +166,7 @@ class Core:
         self.status = Status.POLLING
         while not self._stop.is_set() and (frames is None or self._frames_read < frames):
             started = time.perf_counter()
-            if not self._read():
+            if not self.is_halted and not self._read():
                 break
             # Sleep only the remainder of the period, so the poll cadence tracks
             # the requested period instead of period-plus-read-time. When the
@@ -218,6 +244,78 @@ class Core:
         with self._reading:
             return self.scraper.read_symbol(name, max_bytes)
 
+    def read_fault(self) -> FaultStatus:
+        """
+        Read the Cortex-M fault status registers once, outside the frame and
+        between its reads. Raises ``FaultError`` on a recording, which holds no
+        such read, and as ``ZScraper.read_fault`` does.
+        """
+        if not self.is_live:
+            raise FaultError("A recording holds only the reads it was made with: no fault status.")
+        with self._reading:
+            return self.scraper.read_fault()
+
+    @property
+    def is_faulted(self) -> bool:
+        """The latest frame found the core stuck in a fatal exception's handler, or locked up."""
+        return self._stuck_exception is not None or self.is_locked_up
+
+    @property
+    def stuck_handler(self) -> str | None:
+        """Return the fatal exception whose handler the core is stuck in, or ``None``."""
+        return FATAL_EXCEPTIONS.get(self._stuck_exception)
+
+    @property
+    def is_locked_up(self) -> bool:
+        """The latest frame found the core locked up."""
+        return self._core_state is CoreState.LOCKED_UP
+
+    @property
+    def is_halted(self) -> bool:
+        """The core is held halted by ``halt``; the poll reads no frame until ``resume``."""
+        return self.scraper.is_held
+
+    @property
+    def run_state(self) -> str:
+        """Return what the core does now: halted, stuck, locked_up or running."""
+        states = (
+            (self.is_halted, "halted"),
+            (self._stuck_exception is not None, "stuck"),
+            (self.is_locked_up, "locked_up"),
+            (True, "running"),
+        )
+        return next(state for applies, state in states if applies)
+
+    def halt(self) -> CoreStop:
+        """
+        Stop the core until ``resume``, between the poll's frames, and read
+        what it holds into ``stop``. A core already held keeps its stop.
+        Raises ``ProbeUnsupported`` on a recording or a backend that cannot halt.
+        """
+        if self.is_halted and self.last_stop is not None:
+            return self.last_stop
+        with self._reading:
+            self.scraper.halt()
+            registers = self.scraper.read_registers()
+            frame = self.scraper.read_exception_frame(registers)
+            self.last_stop = self.scraper.read_stop(registers, frame)
+        return self.last_stop
+
+    def resume(self) -> None:
+        """Let the core run again after a ``halt``, and the poll read frames."""
+        with self._reading:
+            self.scraper.resume()
+
+    def catch_fatal(self) -> None:
+        """
+        Stop the core when it enters Zephyr's fatal error path. When that
+        happens, ``stop`` is set and the poll pauses until ``resume``. Raises
+        ``FaultError`` or ``ProbeUnsupported`` if the breakpoint cannot be set.
+        """
+        with self._reading:
+            self.scraper.catch_fatal()
+        self.is_catching_fatal = True
+
     def refresh(self) -> None:
         """Find the target's rows again, and clear the baselines the next frame seeds."""
         with self._reading:
@@ -232,7 +330,12 @@ class Core:
         once it is reattached.
         """
         self.frames = FrameHistory()
+        self._core_state = None
+        self._active_exception = self._stuck_exception = None
+        self.last_stop = None
         self.scraper.reattach()
+        if self.is_catching_fatal:
+            self.scraper.catch_fatal()
         self.build = Build.of(self.scraper)
         self.refresh()
         self.status, self.last_fault = Status.IDLE, None
@@ -242,6 +345,7 @@ class Core:
         try:
             with self._reading:
                 frame = Frame(self.scraper.read_frame())
+            self._watch_core()
             self.frames.add(frame)
             self._publish(frame)
             self._frames_read += 1
@@ -263,6 +367,33 @@ class Core:
             self._publish(Notice(f"Transient read fault: {e}"))
         return True
 
+    def _watch_core(self) -> None:
+        """
+        Publish a notice when the core's run state changes, with the fault on a
+        lockup, and when it stays in a fatal exception's handler.
+        """
+        with self._reading:
+            state = self.scraper.core_state()
+            active = self.scraper.active_exception()
+            fault_line = caught = None
+            if state is CoreState.LOCKED_UP and state is not self._core_state:
+                with contextlib.suppress(FaultError):
+                    fault_line = summary(self.scraper.read_fault())
+            is_new_halt = state is CoreState.HALTED and state is not self._core_state
+            if is_new_halt and self.is_catching_fatal and not self.is_halted:
+                caught = self.scraper.caught_fatal()
+        if caught is not None:
+            self.last_stop = caught
+            self._publish(Notice(fatal_notice(caught)))
+        elif (text := state_notice(self._core_state, state, fault_line)) is not None:
+            self._publish(Notice(text, is_fault=state is CoreState.LOCKED_UP))
+        self._core_state = state
+
+        stuck = stuck_exception(self._active_exception, active)
+        if stuck is not None and stuck != self._stuck_exception:
+            self._publish(Notice(f"the core is stuck in its {FATAL_EXCEPTIONS[stuck]} handler"))
+        self._active_exception, self._stuck_exception = active, stuck
+
     def _publish(self, item: Frame | Notice | Fatal | ReplayEnd) -> None:
         """
         Update the status and the last fault from ``item``, then put it on
@@ -272,7 +403,7 @@ class Core:
         match item:
             case Fatal(text):
                 self.status, self.last_fault = Status.LOST, text
-            case Notice(text):
+            case Notice(text, is_fault=True):
                 self.last_fault = text
             case ReplayEnd():
                 self.status = Status.ENDED
