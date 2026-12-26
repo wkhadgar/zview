@@ -74,15 +74,22 @@ class NrfutilScraper(AbstractScraper):
         if amount <= 0:
             return b""
 
+        # nrfutil only reads whole words,
+        # widen start and end read bounds to the previous and next word bounds respectively.
+        end = at + amount
+        wb_start = at & ~3
+        wb_end = (end + 3) & ~3
+        wb_amount = wb_end - wb_start
+
         cmd = [
             self._nrfutil or "nrfutil",
             "--json",
             "device",
             "read",
             "--address",
-            hex(at),
+            hex(wb_start),
             "--bytes",
-            str(amount),
+            str(wb_amount),
             "--direct",
             *self._selector(),
         ]
@@ -109,10 +116,10 @@ class NrfutilScraper(AbstractScraper):
             # Out-of-range ints raise ValueError, non-ints (e.g. "ff") TypeError.
             raise ProbeReadMalformed(f"Malformed data for address {hex(at)}") from e
 
-        if len(raw) < amount:
+        if len(raw) < wb_amount:
             raise ProbeReadMalformed(f"nrfutil failed to read {amount}B at {hex(at)}")
-
-        return raw[:amount]
+        # slice of range requested by user
+        return raw[at - wb_start : end - wb_start]
 
     @staticmethod
     def _iter_json_lines(stdout: str):
