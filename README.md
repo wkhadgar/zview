@@ -6,6 +6,8 @@ Real-time system observability for Zephyr RTOS, delivered over SWD.
 
 *No UART, no RTT, and no manual code changes. Just Kconfig and your probe.*
 
+> **Looking for the graphical interface?** See the [ZView GUI repository](https://github.com/zano-systems/zview-gui) or [enable the GUI plugin in your west workspace](#plugins).
+>
 > **Looking for the standalone pip installation?** See [README_pip.md](README_pip.md).
 
 ---
@@ -71,7 +73,9 @@ Run `west zview` to open the TUI. This setup does not download `zview-gui`.
 <details>
 <summary><strong>ZView GUI</strong></summary>
 
-To enable the GUI, add this to the `zview` project entry in your
+To install ZView GUI v0.6.0, use `revision: main` for the `zview` project
+instead of the TUI-only example's release tag, or pin a revision that includes
+the updated plugin manifest. Add this to the `zview` project entry in your
 workspace's west manifest:
 
 ```yaml
@@ -87,7 +91,8 @@ west update
 west packages pip --install
 ```
 
-Run `west zview-gui` to open the GUI for your Zephyr build.
+Run `west zview-gui` to open the GUI for your Zephyr build. The GUI uses the
+`zview==0.28.1` Python package from PyPI, not the ZView workspace checkout.
 
 </details>
 
