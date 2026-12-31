@@ -550,6 +550,31 @@ def test_gdb_interrupts_only_a_running_target():
     assert sent.count(b"\x03") == 1
 
 
+# "Set GDB target to 'esp32s3.cpu0'\n", as OpenOCD sends it while the target runs.
+_CONSOLE_OUTPUT = b"$O536574204744422074617267657420746f2027657370333273332e63707530270a#00"
+
+
+def test_gdb_skips_console_output_before_a_reply():
+    """OpenOCD sends console output between its replies; it answers no request."""
+    scraper, _ = _gdb_over([b"+$OK#9a", _CONSOLE_OUTPUT, b"$deadbeef#00"])
+
+    assert scraper.read_bytes(0x1000, 4) == b"\xde\xad\xbe\xef"
+
+
+def test_gdb_keeps_a_reply_that_arrives_with_another_packet():
+    """Two packets in one chunk: the second one answers the request."""
+    scraper, _ = _gdb_over([b"+$OK#9a", _CONSOLE_OUTPUT + b"$deadbeef#00$cafe#00"])
+
+    assert scraper.read_bytes(0x1000, 4) == b"\xde\xad\xbe\xef"
+    assert scraper.read_bytes(0x2000, 2) == b"\xca\xfe"
+
+
+def test_gdb_reads_a_reply_split_over_chunks():
+    scraper, _ = _gdb_over([b"+$OK#9a", b"$dead", b"beef#0", b"0"])
+
+    assert scraper.read_bytes(0x1000, 4) == b"\xde\xad\xbe\xef"
+
+
 def test_reload_elf_rebuilds_features_and_keeps_tui_settings(elf_path):
     meta = MagicMock()
     meta.is_live = True
