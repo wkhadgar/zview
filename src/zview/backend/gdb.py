@@ -40,6 +40,8 @@ class GDBScraper(AbstractScraper):
         self._is_running = False
         # The stub expects a '+' for each reply.
         self._is_acking = True
+        # Bytes received past the last packet taken: a stub may send several at once.
+        self._rx_buffer = b''
 
     def begin_batch(self):
         self._halt()
@@ -114,6 +116,7 @@ class GDBScraper(AbstractScraper):
             while self.sock.recv(4096):
                 pass
 
+        self._rx_buffer = b''
         self.sock.settimeout(self.timeout)
 
     def _halt(self):
@@ -152,36 +155,45 @@ class GDBScraper(AbstractScraper):
         Receive one RSP response packet and return its payload, acked when the
         stub expects it.
 
-        Strips leading ``+`` ack bytes and the ``$...#cc`` framing. Raises
-        ``socket.timeout`` on receive deadline; callers that treat a missing
-        reply as non-fatal should catch it explicitly.
+        Strips leading ``+`` ack bytes and the ``$...#cc`` framing, and skips
+        console output (``O<hex>``), which a stub such as OpenOCD's sends
+        between its replies. Raises ``socket.timeout`` on receive deadline;
+        callers that treat a missing reply as non-fatal should catch it
+        explicitly.
         """
         if self.sock is None:
             raise ConnectionError("No GDB server connected.")
 
-        buffer = b''
         while True:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise ConnectionError("GDB server closed the connection.")
-            buffer += chunk
-
-            while buffer.startswith(b'+'):
-                buffer = buffer[1:]
-
-            if b'$' not in buffer:
-                continue
-
-            start = buffer.index(b'$')
-            if b'#' not in buffer[start:]:
-                continue
-            end = buffer.index(b'#', start)
-            if len(buffer) < end + 3:
+            payload = self._take_packet()
+            if payload is None:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("GDB server closed the connection.")
+                self._rx_buffer += chunk
                 continue
 
             if self._is_acking:
                 self.sock.sendall(b'+')
-            return buffer[start + 1 : end]
+            if payload.startswith(b'O') and payload != b'OK':
+                continue
+            return payload
+
+    def _take_packet(self) -> bytes | None:
+        """Take the first whole packet out of the receive buffer, or None if it holds none yet."""
+        start = self._rx_buffer.find(b'$')
+        if start < 0:
+            # Only acks, which carry nothing.
+            self._rx_buffer = b''
+            return None
+
+        end = self._rx_buffer.find(b'#', start)
+        if end < 0 or len(self._rx_buffer) < end + 3:
+            return None
+
+        payload = self._rx_buffer[start + 1 : end]
+        self._rx_buffer = self._rx_buffer[end + 3 :]
+        return payload
 
     # Largest read per packet: its hex reply fits the 4 KB buffer of QEMU's
     # stub, and the larger ones of OpenOCD and J-Link.
